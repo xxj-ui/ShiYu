@@ -1,0 +1,69 @@
+schema: spec-driven
+
+context: |
+  Language: 中文
+  All artifacts must be written in 中文.
+  Keep OpenSpec structural headings and SHALL/MUST keywords in English.
+
+  ## 项目
+  拾语（ShiYu）—— 智能客服 Agent（Java 后端 + RAG/AI Agent 方向的作品集项目）。
+  当前只做答疑与引导：没有工单、订单、身份认证能力，提示词硬约束「不声称已受理、不生成工单号」。
+  Spring Boot 3.5.9 / JDK 17 / LangChain4j 1.1.0 / PostgreSQL + pgvector（pg17 镜像）/
+  Redis 7 / MyBatis-Plus / Prometheus + Grafana / MCP（Spring AI 1.0.0 服务端）。
+  对话模型 DeepSeek（deepseek-flash），嵌入为本地 BGE small zh v1.5（512 维），精排 qwen3-rerank。
+  构建：Maven（pom.xml），前端在 front/（React + Vite）。
+  包根：com.shanyangcode.infintechatagent（历史命名，保持不变）；端口 10010。
+
+  ## 代码分层（新代码按此归位）
+  controller/    HTTP 入口（/api/chat、/streamChat、/multiAgentChat、/history 等）
+  ai/            对话服务与模型装配
+  agent/         单 Agent 与推理 Agent
+  orchestrator/  多 Agent 编排
+  rag/           RAG 全链路（检索、rerank、切块、incremental 增量索引）
+  tool/           Function Calling / MCP 工具
+  memory/        分布式会话记忆与压缩
+  persist/       业务库持久化（MyBatis-Plus）
+  job/           启动加载与定时任务
+  config/        各组件装配
+  Monitor/       指标采集与可观测日志
+
+  ## 文档地图（只读相关章节，别整篇读）
+  根目录：README.md（项目入口）、CLAUDE.md（协作约定，优先级最高）、docs/README.md（文档索引）。
+  docs/design/技术架构图.md        —— 分层、链路时序；改架构/回答"系统怎么跑"时读
+  docs/design/客服模块设计.md      —— 客服业务背景（边界、数据流、语料规范、话术约束）；改话术/语料前读
+  docs/design/会话持久化设计.md    —— 表结构、写入链路；动 persist/ 时读
+  docs/design/RAG优化总结.md       —— 切块、预处理、自动加载的现状；动 rag/ 时读
+  docs/RAG功能检查清单.md   —— 各阶段应有日志；联调排查时读
+  docs/下一步.md            —— 按 ROI 排序的路线；决定做什么时读
+  docs/design/MEMORY_COMPRESSION_README.md、docs/测试压缩功能.md —— memory/ 改动时读
+
+  ## 事实源优先级（三份真相）
+  CLAUDE.md 协作约定 > docs/ 设计文档 > openspec/specs。
+  specs 只写「行为 + 验收场景」，不复制设计文档正文，也不新增需求条款；
+  要改行为先改 docs/ 设计文档，再让 spec 引用对应章节。
+  已有文档不要整批搬进 specs/。
+
+  ## 硬约束
+  - 密钥只走环境变量：真实值在 .env（不提交），application.yml 用 ${VAR} 引用，
+    模板是 .env.example。写进 spec / design / tasks 时不得出现明文密钥。
+  - pgvector 表名 dp_embedding、维度 512 与本地 bge-small-zh-v1.5 绑定；
+    换嵌入模型必须同时给出重建库的迁移方案。
+  - 改代码后不要自行启动项目，由用户启动（CLAUDE.md）。
+
+rules:
+  proposal:
+    - 必须写「Out of scope」，明确本次不做什么
+    - 涉及 RAG 检索/切块、记忆压缩、持久化表结构时，必须列出受影响文件行号
+  design:
+    - 只写决策与取舍（选 A 不选 B 的代价），不复制 docs/ 已有内容，用「见 docs/xxx.md §y」引用
+  tasks:
+    - 每个任务可独立验证，写清验证方式（日志关键字 / 接口返回 / 断言）
+
+operations:
+  apply:
+    guidance:
+      - 改完不要启动服务；只做编译与静态检查，启动由用户执行
+      - 列出的验证项必须真实执行并贴结果，不允许用"应该可以"结案
+  archive:
+    guidance:
+      - 归档前先跑 openspec validate --changes，确认每个 delta 都有 Scenario

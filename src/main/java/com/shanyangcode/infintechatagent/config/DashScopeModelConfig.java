@@ -1,0 +1,92 @@
+package com.shanyangcode.infintechatagent.config;
+
+import dev.langchain4j.model.chat.ChatModel;
+import dev.langchain4j.model.chat.StreamingChatModel;
+import dev.langchain4j.model.embedding.EmbeddingModel;
+import dev.langchain4j.model.embedding.onnx.bgesmallzhv15.BgeSmallZhV15EmbeddingModel;
+import dev.langchain4j.model.openai.OpenAiChatModel;
+import dev.langchain4j.model.openai.OpenAiChatRequestParameters;
+import dev.langchain4j.model.openai.OpenAiStreamingChatModel;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Primary;
+
+import java.time.Duration;
+
+@Configuration
+@Slf4j
+public class DashScopeModelConfig {
+
+    @Value("${ai.model.provider:deepseek}")
+    private String provider;
+
+    @Value("${ai.model.api-key}")
+    private String apiKey;
+
+    @Value("${ai.model.model-name}")
+    private String modelName;
+
+    @Value("${ai.model.base-url}")
+    private String baseUrl;
+
+    @Bean
+    @Primary
+    public ChatModel chatModel() {
+        log.info("✅ AI对话模型: provider={}, model={}", provider, modelName);
+        return OpenAiChatModel.builder()
+                .apiKey(apiKey)
+                .modelName(modelName)
+                .baseUrl(baseUrl)
+                .timeout(Duration.ofSeconds(60))
+                .maxRetries(1)
+                .build();
+    }
+
+    @Bean
+    @Primary
+    public StreamingChatModel streamingChatModel() {
+        log.info("✅ AI流式对话模型: provider={}, model={}", provider, modelName);
+        return OpenAiStreamingChatModel.builder()
+                .apiKey(apiKey)
+                .modelName(modelName)
+                .baseUrl(baseUrl)
+                .timeout(Duration.ofSeconds(60))
+                // 这条模型的默认「思考模式」在流式下会把 reasoning_content 当作必须回传的字段，
+                // LangChain4j 不保存它，于是带工具的循环第二轮被服务端 400 拒绝
+                // （The `reasoning_content` in the thinking mode must be passed back to the API）。
+                // 对话场景不需要思考链，用 reasoning_effort=none 关掉，工具循环即可正常。
+                .defaultRequestParameters(OpenAiChatRequestParameters.builder()
+                        .reasoningEffort("none")
+                        .build())
+                .build();
+    }
+
+    /**
+     * 摘要专用模型：温度 0，让同一会话多次整合的结果稳定。
+     * 与对话模型分开是为了不把"温度"这种创作参数影响摘要素材。
+     */
+    @Bean("summaryChatModel")
+    public ChatModel summaryChatModel(
+            @Value("${memory.summary.temperature:0.0}") double temperature,
+            @Value("${memory.summary.max-output-tokens:2000}") int maxOutputTokens) {
+        log.info("✅ 摘要模型: provider={}, model={}, temperature={}", provider, modelName, temperature);
+        return OpenAiChatModel.builder()
+                .apiKey(apiKey)
+                .modelName(modelName)
+                .baseUrl(baseUrl)
+                .temperature(temperature)
+                .maxTokens(maxOutputTokens)
+                .timeout(Duration.ofSeconds(60))
+                .maxRetries(1)
+                .build();
+    }
+
+    @Bean
+    @Primary
+    public EmbeddingModel embeddingModel() {
+        log.info("✅ 使用本地 BGE 中文 Embedding 模型（免费，无需 API）");
+        return new BgeSmallZhV15EmbeddingModel();
+    }
+}

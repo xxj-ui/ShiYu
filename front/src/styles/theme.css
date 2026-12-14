@@ -1,0 +1,87 @@
+/* ============ 主题变量（与旧版 gpt.html 完全一致，便于对照） ============ */
+:root {
+  --radius: 18px;
+  --shadow: 0 20px 60px rgba(0, 0, 0, 0.2);
+
+  /* 默认：夜间主题 */
+  --bg: #071018;
+  --bg2: rgba(255, 255, 255, 0.04);
+  --panel: rgba(255, 255, 255, 0.06);
+  --panel2: rgba(255, 255, 255, 0.08);
+  --stroke: rgba(255, 255, 255, 0.1);
+  --text: rgba(255, 255, 255, 0.92);
+  --muted: rgba(255, 255, 255, 0.65);
+
+  --accent: #60a5fa;
+  --accentSoft: rgba(96, 165, 250, 0.18);
+  --accent2: #34d399;
+  --danger: #ef4444;
+
+  --userBubble: rgba(52, 211, 153, 0.14);
+  --aiBubble: rgba(96, 165, 250, 0.16);
+  --userStroke: rgba(52, 211, 153, 0.26);
+  --aiStroke: rgba(96, 165, 250, 0.28);
+}
+
+[data-theme='light'] {
+  --bg: #f6f8fb;
+  --bg2: rgba(0, 0, 0, 0.03);
+  --panel: rgba(255, 255, 255, 0.85);
+  --panel2: rgba(255, 255, 255, 0.92);
+  --stroke: rgba(15, 23, 42, 0.1);
+  --text: rgba(15, 23, 42, 0.92);
+  --muted: rgba(15, 23, 42, 0.55);
+
+  --shadow: 0 20px 60px rgba(2, 6, 23, 0.1);
+
+  --accent: #3b82f6;
+  --accentSoft: rgba(59, 130, 246, 0.14);
+  --accent2: #10b981;
+  --danger: #ef4444;
+
+  --userBubble: rgba(16, 185, 129, 0.12);
+  --aiBubble: rgba(59, 130, 246, 0.12);
+  --userStroke: rgba(16, 185, 129, 0.22);
+  --aiStroke: rgba(59, 130, 246, 0.22);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial,
+    'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif;
+  color: var(--text);
+  background: radial-gradient(1200px 600px at 20% 10%, rgba(96, 165, 250, 0.22), transparent 60%),
+    radial-gradient(1000px 600px at 80% 20%, rgba(52, 211, 153, 0.16), transparent 55%),
+    radial-gradient(900px 600px at 50% 100%, rgba(59, 130, 246, 0.12), transparent 60%), var(--bg);
+  overflow: hidden;
+}
+
+/* 滚动条：两套主题各一份 */
+.sessions::-webkit-scrollbar,
+.chat::-webkit-scrollbar {
+  width: 10px;
+}
+
+.sessions::-webkit-scrollbar-thumb,
+.chat::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.12);
+  border-radius: 999px;
+  border: 2px solid rgba(0, 0, 0, 0);
+  background-clip: padding-box;
+}
+
+[data-theme='light'] .sessions::-webkit-scrollbar-thumb,
+[data-theme='light'] .chat::-webkit-scrollbar-thumb {
+  background: rgba(15, 23, 42, 0.12);
+  background-clip: padding-box;
+}

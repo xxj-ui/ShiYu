@@ -1,0 +1,94 @@
+package com.shanyangcode.infintechatagent.memory.prompt;
+
+import com.shanyangcode.infintechatagent.persist.service.ProfileService;
+import com.shanyangcode.infintechatagent.persist.service.SessionSummaryService;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.core.io.ClassPathResource;
+import org.springframework.stereotype.Component;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+
+/**
+ * 系统提示词组装：固定 base + 用户档案段 + 本会话提要段。
+ *
+ * <p>为什么从 {@code @SystemMessage(fromResource=...)} 改到这里：注解在构建期就把内容定死了，
+ * 而档案与提要都是每轮可能变化的内容。LangChain4j 1.1.0 的 builder 提供
+ * {@code systemMessageProvider(Function<Object,String>)}，入参是 memoryId，正好能按会话取摘要。
+ *
+ * <p>只打印三段长度、不打印正文：system 里可能含用户个人信息。
+ */
+@Component
+@Slf4j
+public class SystemPromptAssembler {
+
+    private static final String BASE_RESOURCE = "system-prompt/chat-bot.txt";
+
+    private final ProfileService profileService;
+    private final SessionSummaryService sessionSummaryService;
+    private final String basePrompt;
+
+    public SystemPromptAssembler(ProfileService profileService, SessionSummaryService sessionSummaryService) {
+        this.profileService = profileService;
+        this.sessionSummaryService = sessionSummaryService;
+        this.basePrompt = loadBase();
+    }
+
+    /**
+     * @param memoryId LangChain4j 传入的记忆标识，格式 {@code userId:sessionId}
+     */
+    public String assemble(Object memoryId) {
+        Long userId = null;
+        Long sessionId = null;
+        if (memoryId != null) {
+            String[] parts = String.valueOf(memoryId).split(":", 2);
+            if (parts.length == 2) {
+                userId = parseLong(parts[0]);
+                sessionId = parseLong(parts[1]);
+            }
+        }
+
+        String profile = profileService.forPrompt(userId);
+        String summary = sessionSummaryService.forPrompt(userId, sessionId);
+
+        StringBuilder sb = new StringBuilder(basePrompt);
+        if (!profile.isBlank()) {
+            sb.append("\n\n").append(profile.strip());
+        }
+        if (!summary.isBlank()) {
+            sb.append("\n\n[本会话提要]\n").append(summary.strip());
+        }
+        log.debug("system prompt base={} profile={} summary={}",
+                basePrompt.length(), profile.length(), summary.length());
+        return sb.toString();
+    }
+
+    /** 便于单测直接构造（不依赖 Spring 与数据库） */
+    public static String compose(String base, String profile, String summary) {
+        StringBuilder sb = new StringBuilder(base == null ? "" : base);
+        if (profile != null && !profile.isBlank()) {
+            sb.append("\n\n").append(profile.strip());
+        }
+        if (summary != null && !summary.isBlank()) {
+            sb.append("\n\n[本会话提要]\n").append(summary.strip());
+        }
+        return sb.toString();
+    }
+
+    private static Long parseLong(String value) {
+        try {
+            return Long.valueOf(value.trim());
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+
+    private static String loadBase() {
+        try (InputStream in = new ClassPathResource(BASE_RESOURCE).getInputStream()) {
+            return new String(in.readAllBytes(), StandardCharsets.UTF_8);
+        } catch (IOException e) {
+            throw new IllegalStateException("读取系统提示词资源失败: " + BASE_RESOURCE, e);
+        }
+    }
+}

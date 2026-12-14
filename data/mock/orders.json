@@ -1,0 +1,50 @@
+[
+  {
+    "userId": "1",
+    "orderId": "SO20261208001",
+    "productName": "静音加湿器 4L",
+    "productModel": "HUM-4L-WH",
+    "quantity": 1,
+    "paidAmount": 199.0,
+    "orderStatus": "已签收",
+    "orderedAt": "2026-12-08T10:24:00",
+    "logisticsSummary": "顺丰 SF1234567890，12-10 10:02 已签收",
+    "warrantyMonths": 12
+  },
+  {
+    "userId": "1",
+    "orderId": "SO20261205002",
+    "productName": "声波电动牙刷",
+    "productModel": "TB-310-BL",
+    "quantity": 2,
+    "paidAmount": 258.0,
+    "orderStatus": "已签收",
+    "orderedAt": "2026-12-05T20:11:00",
+    "logisticsSummary": "京东物流 JD0099887766，12-07 15:40 已签收",
+    "warrantyMonths": 24
+  },
+  {
+    "userId": "1",
+    "orderId": "SO20261118003",
+    "productName": "空气炸锅 5L",
+    "productModel": "AF-5L-BK",
+    "quantity": 1,
+    "paidAmount": 399.0,
+    "orderStatus": "已完成",
+    "orderedAt": "2026-11-18T09:03:00",
+    "logisticsSummary": "中通 ZTO5566778899，11-20 已签收",
+    "warrantyMonths": 12
+  },
+  {
+    "userId": "2",
+    "orderId": "SO20261209004",
+    "productName": "便携榨汁杯",
+    "productModel": "JZ-350-GR",
+    "quantity": 1,
+    "paidAmount": 89.0,
+    "orderStatus": "已签收",
+    "orderedAt": "2026-12-09T14:35:00",
+    "logisticsSummary": "圆通 YT3344556677，12-11 已签收",
+    "warrantyMonths": 6
+  }
+]

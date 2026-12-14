@@ -1,0 +1,37 @@
+#!/bin/sh
+# 推送前门禁：单元测试不通过就中止这次 push，代码留在本地。
+#
+# 启用一次即可：  git config core.hooksPath .githooks
+# 临时跳过：      git push --no-verify
+#
+# 为什么放在 pre-push 而不是 pre-commit：一次提交往往改不完整，等到推送时再验，
+# 免得每个 WIP 提交都被卡 30 秒。CI 仍然会在 push 后跑一遍，作为干净环境的第二道。
+set -e
+
+repo_root=$(git rev-parse --show-toplevel 2>/dev/null || pwd)
+cd "$repo_root"
+
+if ! command -v java >/dev/null 2>&1; then
+    echo ">>> [pre-push] 找不到 java，无法运行单元测试，已中止推送" >&2
+    echo "    确认要跳过用： git push --no-verify" >&2
+    exit 1
+fi
+
+echo ">>> [pre-push] 运行单元测试（约 30 秒；跳过用 git push --no-verify）"
+
+start=$(date +%s)
+if sh scripts/mvnx.sh -o -B -DexcludedGroups=integration test >/tmp/pre-push-test.log 2>&1; then
+    elapsed=$(( $(date +%s) - start ))
+    summary=$(grep -E '^\[INFO\] Tests run:' /tmp/pre-push-test.log | tail -1)
+    echo ">>> [pre-push] 通过（${elapsed}s）：${summary}"
+    exit 0
+fi
+
+echo ">>> [pre-push] 单元测试失败，已中止推送，代码没有离开本机。" >&2
+echo "" >&2
+grep -E 'ERROR|FAIL' /tmp/pre-push-test.log | head -20 >&2
+echo "" >&2
+echo "    完整输出：/tmp/pre-push-test.log" >&2
+echo "    提示：-o 离线模式失败通常说明新增了依赖，先联网跑一次 scripts/mvnx.sh -B test 补齐" >&2
+echo "    确认要跳过用： git push --no-verify" >&2
+exit 1

@@ -1,0 +1,70 @@
+name: CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  unit-test:
+    name: unit-test
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 设置 JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: maven
+
+      # 只跑纯单元测试：@Tag("integration") 的测试需要 PG/Redis/.env，见文件末尾说明
+      - name: 打包 + 单元测试
+        run: mvn -B -ntp -DexcludedGroups=integration package
+
+      - name: 上传测试报告
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: surefire-reports
+          path: target/surefire-reports/
+          retention-days: 7
+
+      - name: 上传构建产物（可执行 jar）
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: bytecoach-jar
+          path: target/*.jar
+          retention-days: 7
+
+# ---------------------------------------------------------------------------
+# 测试分层（决定 CI 跑哪些）
+#
+# 纯单元测试（CI 必跑，无需外部依赖）：
+#   memory/window/WindowAssemblerTest        窗口组装：整轮对齐、字节/轮数上限、跳过工具行
+#   memory/window/WindowSnapshotCacheTest    快照缓存：版本+指纹+过期三条件、拒绝降级写
+#   memory/env/ClientEnvTest                 元数据解析与环境说明
+#
+# 集成测试（@Tag("integration")，本地 `mvn test` 会跑，CI 默认跳过）：
+#   InfinteChatAgentApplicationTests         上下文加载，需要 PG + Redis + 模型 key
+#   ai/AiChatServiceTest                     需要真实模型调用
+#   rag/QwenRerankClientTest                 DashScope rerank key
+#   rag/ReRankingContentRetrieverTest        需要 pgvector 库 + rerank key
+#   EnvImportTest                            需要项目根目录的 .env
+#
+# 想把这些也放进 CI，加一个带 services 的 job：
+#   services:
+#     postgres: { image: pgvector/pgvector:pg17, ports: ['54328:5432'], env: {...} }
+#     redis:    { image: redis:7-alpine,     ports: ['6379:6379'] }
+# 再用 secrets 注入 DB_PASSWORD / DASHSCOPE_API_KEY 等，命令改为 `mvn -B test`。
+# ---------------------------------------------------------------------------

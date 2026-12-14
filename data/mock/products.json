@@ -1,0 +1,38 @@
+[
+  {
+    "productName": "静音加湿器 4L",
+    "model": "HUM-4L-WH",
+    "spec": "4L 水箱 · 白色 · 超声波雾化",
+    "category": "生活电器",
+    "price": 199.00,
+    "stockStatus": "有货",
+    "warrantyMonths": 12
+  },
+  {
+    "productName": "声波电动牙刷",
+    "model": "TB-310-BL",
+    "spec": "310 系列 · 蓝色 · 5 档模式",
+    "category": "个护电器",
+    "price": 129.00,
+    "stockStatus": "有货",
+    "warrantyMonths": 24
+  },
+  {
+    "productName": "空气炸锅 5L",
+    "model": "AF-5L-BK",
+    "spec": "5L 容量 · 黑色 · 机械旋钮",
+    "category": "厨房电器",
+    "price": 399.00,
+    "stockStatus": "无货",
+    "warrantyMonths": 12
+  },
+  {
+    "productName": "便携榨汁杯",
+    "model": "JZ-350-GR",
+    "spec": "350ml · 绿色 · USB 充电",
+    "category": "厨房电器",
+    "price": 89.00,
+    "stockStatus": "有货",
+    "warrantyMonths": 6
+  }
+]

@@ -1,0 +1,12 @@
+[
+  {
+    "userId": "1",
+    "ticketNo": "SY-20261213-0007",
+    "orderId": "SO20261208001",
+    "description": "加湿器水箱漏水，已拍视频",
+    "contact": "138****1234",
+    "status": "处理中",
+    "priority": "URGENT",
+    "updatedAt": "2026-12-13T09:30:00"
+  }
+]

@@ -1,0 +1,171 @@
+spring:
+  config:
+    # 本地密钥从项目根目录的 .env 读（.env 已在 .gitignore，不提交）。
+    # [.properties] 是给无扩展名的 .env 指定解析器；optional: 让文件缺失时不报错，
+    # 但下面这些占位符没有默认值，所以密钥真缺了启动会直接失败并报出缺哪个键。
+    import: optional:file:./.env[.properties]
+  application:
+    name: ShiYu
+  # 业务库：只放会话/用户/权限等业务表（库 bytecoach）
+  # 向量库 dp 不经过 Spring datasource，由 PgVectorEmbeddingStore 自建连接池，两者天然隔离
+  datasource:
+    driver-class-name: org.postgresql.Driver
+    url: jdbc:postgresql://127.0.0.1:54328/bytecoach
+    username: root
+    password: ${DB_PASSWORD}
+    hikari:
+      maximum-pool-size: 10
+      minimum-idle: 2
+      connection-timeout: 3000
+  sql:
+    init:
+      mode: always                      # 非嵌入式库默认 never，必须显式开启
+      schema-locations: classpath:db/schema.sql
+  data:
+    redis:
+      host: 127.0.0.1
+      port: 6379
+      # 本地 docker 的 Redis 没设 requirepass，所以 .env 里这一项留空；
+      # 加了默认值 : 是为了"空值也算已配置"，而不是启动时报缺键。
+      password: ${REDIS_PASSWORD:}
+      database: 15
+      ttl: 3600
+      timeout: 30000
+  mail:
+    host: smtp.qq.com
+    port: 465
+    username: ${MAIL_USERNAME}
+    password: ${MAIL_PASSWORD}
+    default-encoding: UTF-8
+    properties:
+      mail:
+        smtp:
+          auth: true
+          ssl:
+            enable: true
+          socketFactory:
+            class: javax.net.ssl.SSLSocketFactory
+          starttls:
+            enable: false
+server:
+  port: 10010
+  servlet:
+    context-path: /api
+
+logging:
+  level:
+    root: INFO
+    com.shanyangcode.infintechatagent: INFO
+    dev.langchain4j.mcp: WARN   # 重连只会 WARN；INFO 会每 65 秒刷一条 Trying to reconnect
+    com.shanyangcode.infintechatagent.rag: INFO
+    com.shanyangcode.infintechatagent.memory: INFO
+    org.springframework.web: INFO
+    com.fasterxml.jackson: INFO
+
+pgvector:
+  database: dp
+  host: 127.0.0.1
+  port : 54328
+  user: root
+  password: ${PGVECTOR_PASSWORD}
+  table: dp_embedding
+
+# AI 对话模型配置（切换模型只需改这里）
+ai:
+  model:
+    provider: deepseek          # deepseek / glm / kimi
+    api-key: ${AI_MODEL_API_KEY}
+    model-name: deepseek-flash
+    base-url: https://api.deepseek.com/v1
+
+langchain4j:
+  community:
+    dashscope:
+      # 会话模型只用 deepseek（ai.model.*），qwen 只承担 rerank。
+      # 原 chat-model / streaming-chat-model 两段已移除，避免出现第二个 ChatModel Bean。
+      embedding-model:
+        model-name: qwen3.7-text-embedding
+        api-key: ${DASHSCOPE_API_KEY}
+      rerank-model:
+        model-name: qwen3-rerank  # 修复：使用正确的文本重排序模型
+        api-key: ${DASHSCOPE_API_KEY}
+        enabled: true
+
+bigmodel:
+  api-key: ${BIGMODEL_API_KEY}
+
+# 知识库目录：相对仓库根目录，clone 下来即可用；换语料只改这里
+rag:
+  docs-path: ./docs-kb
+
+# MyBatis-Plus（顶级前缀，不是 spring.mybatis-plus；写错位置不报错，只是静默不生效）
+mybatis-plus:
+  # MyBatis 3.5.x 没有内置 UUIDTypeHandler，uuid 主键必须自己注册，否则 Mapper 启动即失败
+  type-handlers-package: com.shanyangcode.infintechatagent.persist.handler
+  configuration:
+    map-underscore-to-camel-case: true   # user_id ↔ userId
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus
+  endpoint:
+    health:
+      show-details: always
+
+# 短期记忆配置（openspec: add-short-term-memory）
+chat:
+  memory:
+    # 计量口径是 UTF-8 字节数：中文 1 字约 3 字节、约 0.6 token，81920 字节 ≈ 16000 token
+    window:
+      max-bytes: 81920              # 窗口上限：从新到旧累加到该字节数即停止纳入
+      max-turns: 40                 # 轮数上限（短消息刷屏时生效）
+      min-turns: 1                  # 保底轮数（单轮就超上限时仍保留并告警）
+    cache:
+      ttl-seconds: 86400            # 窗口快照 TTL；只影响冷会话首轮是否命中，正确性由版本校验保证
+
+# 长期记忆配置（openspec: add-long-term-memory）
+memory:
+  profile:
+    max-items: 12                 # 注入时的条数上限
+    max-chars: 300                # 注入时的总字数上限，超出按 updated_at 旧→新丢弃
+    max-writes-per-turn: 3        # 单轮最多写入条数
+    max-content-chars: 200        # 单条内容长度上限
+    kind-whitelist: [ 称呼, 答复风格, 沟通偏好, 忌讳, 语言用词 ]
+    kind-aliases:                 # 别名=规范名；写白名单外的 kind 会被拒绝
+      - 称呼偏好=称呼
+      - 怎么称呼=称呼
+      - 叫我=称呼
+      - 名字=称呼
+      - 回答风格=答复风格
+      - 语气=答复风格
+      - 详略=答复风格
+      - 说话方式=答复风格
+      - 联系偏好=沟通偏好
+      - 沟通方式=沟通偏好
+      - 联系时间=沟通偏好
+      - 敏感点=忌讳
+      - 禁忌=忌讳
+      - 不要提=忌讳
+      - 避讳=忌讳
+      - 语言=语言用词
+      - 用词=语言用词
+      - 术语习惯=语言用词
+  summary:
+    idle-minutes: 30              # 会话空闲多少分钟后生成最终版摘要
+    turns-threshold: 20           # 距上次摘要累计多少轮触发增量整合
+    max-chars: 800                # 注入 system 的字数上限
+    batch-size: 5                 # 每批最多处理几个会话
+    active-days: 7                # 只处理最近多少天内活跃的会话
+    max-attempts: 3               # 失败重试上限，超过置 FAILED
+    stuck-minutes: 10             # RUNNING 超时回收成 PENDING
+    temperature: 0.0              # 生成摘要用 0 温度，同一会话多次整合结果稳定
+    max-output-tokens: 2000
+
+# 业务工具与上游适配（openspec: add-business-tools）
+# 业务数据与业务动作都在上游主系统，本模块不持有业务表，只做适配。
+business:
+  gateway: mock                 # mock=演示数据（上游未就绪）；http=接上游接口（待实现）
+  mock:
+    data-path: ./data/mock      # 演示数据目录；data/local 不提交，真实导出数据放那里
