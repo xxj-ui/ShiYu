@@ -1,6 +1,8 @@
 package com.shanyangcode.infintechatagent.ai;
 
 import com.shanyangcode.infintechatagent.config.ChatMemoryConfig;
+import com.shanyangcode.infintechatagent.intent.IntentSkillToolProvider;
+import com.shanyangcode.infintechatagent.intent.SkillCatalog;
 import com.shanyangcode.infintechatagent.memory.TurnBuffer;
 import com.shanyangcode.infintechatagent.memory.prompt.SystemPromptAssembler;
 import com.shanyangcode.infintechatagent.memory.TurnContext;
@@ -19,9 +21,12 @@ import com.shanyangcode.infintechatagent.tool.EmailTool;
 import com.shanyangcode.infintechatagent.tool.ProfileTool;
 import com.shanyangcode.infintechatagent.tool.RagTool;
 import dev.langchain4j.mcp.McpToolProvider;
+import dev.langchain4j.agent.tool.ToolSpecification;
 import dev.langchain4j.model.chat.ChatModel;
 import dev.langchain4j.model.chat.StreamingChatModel;
 import dev.langchain4j.service.AiServices;
+import dev.langchain4j.service.tool.ToolExecutor;
+import dev.langchain4j.service.tool.ToolProvider;
 import jakarta.annotation.Resource;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.annotation.Bean;
@@ -29,6 +34,7 @@ import org.springframework.context.annotation.Configuration;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
 /**
  * AiServices 装配。
@@ -86,6 +92,9 @@ public class AiChatService {
     private SystemPromptAssembler systemPromptAssembler;
 
     @Resource
+    private SkillCatalog skillCatalog;
+
+    @Resource
     private StreamingChatModel streamingChatModel;
 
     @Bean
@@ -105,12 +114,20 @@ public class AiChatService {
                 .chatMemoryProvider(memoryId -> new WindowChatMemory(
                         String.valueOf(memoryId), TurnContextHolder::get, snapshotCache, windowParams,
                         this::loadHistory, chatTurnService::persistUser))
-                // 本地工具走「规格 → 执行器」注册表：流式入口里工具跑在模型客户端线程上，
-                // 需要按 memoryId 把轮上下文借回当前线程（否则 ProfileTool 报"缺少会话上下文"）
-                .tools(TurnBoundTools.of(toolMetricsCollector, ragTool, emailTool, profileTool, businessTool))
-                .toolProvider(new InstrumentedToolProvider(mcpToolProvider, toolMetricsCollector))
+                // 本地工具与 MCP 都走「本轮工具集」：IntentSkillToolProvider 按 TurnContext.activeSkills
+                // 给「通用 + 本轮激活 skill 的工具」；识别失败 / unknown / 关闭识别时给全量（现状）。
+                // 它内部复用 TurnBoundTools 的注册表（按 memoryId 借还轮上下文）与 MCP 的指标包装。
+                .toolProvider(toolProvider())
                 .maxSequentialToolsInvocations(MAX_TOOL_INVOCATIONS)
                 .build();
+    }
+
+    /** 本轮工具集提供者：本地工具（可裁剪）+ MCP 工具（原样） */
+    private ToolProvider toolProvider() {
+        Map<ToolSpecification, ToolExecutor> localTools =
+                TurnBoundTools.of(toolMetricsCollector, ragTool, emailTool, profileTool, businessTool);
+        ToolProvider mcp = new InstrumentedToolProvider(mcpToolProvider, toolMetricsCollector);
+        return new IntentSkillToolProvider(localTools, mcp, skillCatalog);
     }
 
     /** 从数据库取最近若干条消息，转成窗口组装需要的形态（升序） */

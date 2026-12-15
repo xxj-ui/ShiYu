@@ -1,0 +1,124 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="520" viewBox="0 0 1200 520" role="img" aria-labelledby="arch-title arch-desc">
+  <title id="arch-title">一次对话里发生什么</title>
+  <desc id="arch-desc">请求先过 FAQ 快答与三路意图识别，按 Skill 裁剪本轮工具集，再由模型调用知识库检索、业务工具、档案与 MCP；结果经 SSE 返回，在轮边界落库并上报指标。</desc>
+
+  <rect width="1200" height="520" rx="20" fill="#FAF8F3"/>
+  <rect x="0.75" y="0.75" width="1198.5" height="518.5" rx="19.25" fill="none" stroke="#E6E1D6" stroke-width="1.5"/>
+
+  <text x="56" y="44" font-family="-apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="17" letter-spacing="1.5" fill="#948C7E">ONE TURN · 一次对话里的四步</text>
+
+  <!-- ===== top pipeline cards ===== -->
+  <g id="step-1">
+    <rect x="56" y="64" width="242" height="204" rx="10" fill="#FFFFFF" stroke="#E6E1D6" stroke-width="1.2"/>
+    <text x="78" y="102" font-family="Georgia, 'Songti SC', 'Noto Serif SC', serif" font-size="24" font-weight="700" fill="#C2542D">01</text>
+    <text x="78" y="134" font-family="-apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="21" font-weight="700" fill="#1F1D1A">请求进入</text>
+    <g font-family="-apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="18" fill="#3A362F">
+      <text x="78" y="170" font-family="ui-monospace, Consolas, monospace" font-size="16">POST /streamChat</text>
+      <text x="78" y="198" font-family="ui-monospace, Consolas, monospace" font-size="15">userId · sessionId</text>
+      <text x="78" y="226">身份由主系统传入</text>
+      <text x="78" y="254">流式响应逐 token 返回</text>
+    </g>
+  </g>
+
+  <g id="arrow-1" stroke="#948C7E" stroke-width="1.6" fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <line x1="306" y1="166" x2="330" y2="166"/>
+    <path d="M 323 159 L 330 166 L 323 173"/>
+  </g>
+
+  <g id="step-2">
+    <rect x="338" y="64" width="242" height="204" rx="10" fill="#FFFFFF" stroke="#E6E1D6" stroke-width="1.2"/>
+    <text x="360" y="102" font-family="Georgia, 'Songti SC', 'Noto Serif SC', serif" font-size="24" font-weight="700" fill="#C2542D">02</text>
+    <text x="360" y="134" font-family="-apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="21" font-weight="700" fill="#1F1D1A">意图路由</text>
+    <g font-family="-apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="18" fill="#3A362F">
+      <text x="360" y="170">FAQ 命中 → 直接回答</text>
+      <text x="360" y="198">三路并发识别</text>
+      <text x="360" y="226">意图 · 澄清 · 情绪</text>
+      <text x="360" y="254">Skill 裁剪工具集</text>
+    </g>
+  </g>
+
+  <g id="arrow-2" stroke="#948C7E" stroke-width="1.6" fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <line x1="588" y1="166" x2="612" y2="166"/>
+    <path d="M 605 159 L 612 166 L 605 173"/>
+  </g>
+
+  <g id="step-3">
+    <rect x="620" y="64" width="242" height="204" rx="10" fill="#FFFFFF" stroke="#E6E1D6" stroke-width="1.2"/>
+    <text x="642" y="102" font-family="Georgia, 'Songti SC', 'Noto Serif SC', serif" font-size="24" font-weight="700" fill="#C2542D">03</text>
+    <text x="642" y="134" font-family="-apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="21" font-weight="700" fill="#1F1D1A">模型与工具</text>
+    <g font-family="-apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="18" fill="#3A362F">
+      <text x="642" y="170" font-family="ui-monospace, Consolas, monospace" font-size="16">deepseek-flash</text>
+      <text x="642" y="198">retrieve → 知识库</text>
+      <text x="642" y="226">订单 · 商品 · 工单</text>
+      <text x="642" y="254">档案 · MCP 搜索</text>
+    </g>
+  </g>
+
+  <g id="arrow-3" stroke="#948C7E" stroke-width="1.6" fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <line x1="870" y1="166" x2="894" y2="166"/>
+    <path d="M 887 159 L 894 166 L 887 173"/>
+  </g>
+
+  <g id="step-4">
+    <rect x="902" y="64" width="242" height="204" rx="10" fill="#FFFFFF" stroke="#E6E1D6" stroke-width="1.2"/>
+    <text x="924" y="102" font-family="Georgia, 'Songti SC', 'Noto Serif SC', serif" font-size="24" font-weight="700" fill="#C2542D">04</text>
+    <text x="924" y="134" font-family="-apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="21" font-weight="700" fill="#1F1D1A">输出与留痕</text>
+    <g font-family="-apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="18" fill="#3A362F">
+      <text x="924" y="170">SSE 逐 token 返回</text>
+      <text x="924" y="198">轮边界落库 PostgreSQL</text>
+      <text x="924" y="226">Redis 只做快照缓存</text>
+      <text x="924" y="254">Prometheus 指标埋点</text>
+    </g>
+  </g>
+
+  <line x1="56" y1="290" x2="1144" y2="290" stroke="#E6E1D6" stroke-width="1.2"/>
+
+  <!-- ===== support layer ===== -->
+  <g id="support-1">
+    <rect x="56" y="304" width="242" height="172" rx="10" fill="#FFFFFF" stroke="#E6E1D6" stroke-width="1.2"/>
+    <rect x="78" y="322" width="8" height="8" fill="#C2542D"/>
+    <text x="94" y="332" font-family="-apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="19" font-weight="700" fill="#1F1D1A">知识库检索</text>
+    <g font-family="-apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="17" fill="#3A362F">
+      <text x="78" y="366">本地 BGE · 512 维</text>
+      <text x="78" y="394">pgvector 粗排 10 / 0.70</text>
+      <text x="78" y="422">qwen3-rerank → Top3</text>
+      <text x="78" y="450">失败降级为向量序</text>
+    </g>
+  </g>
+
+  <g id="support-2">
+    <rect x="338" y="304" width="242" height="172" rx="10" fill="#FFFFFF" stroke="#E6E1D6" stroke-width="1.2"/>
+    <rect x="360" y="322" width="8" height="8" fill="#C2542D"/>
+    <text x="376" y="332" font-family="-apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="19" font-weight="700" fill="#1F1D1A">业务工具契约</text>
+    <g font-family="-apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="17" fill="#3A362F">
+      <text x="360" y="366">订单 / 商品 / 工单</text>
+      <text x="360" y="394" font-family="ui-monospace, Consolas, monospace" font-size="15">BusinessGateway</text>
+      <text x="360" y="422">建单先确认 · 幂等</text>
+      <text x="360" y="450">单号只来自工具</text>
+    </g>
+  </g>
+
+  <g id="support-3">
+    <rect x="620" y="304" width="242" height="172" rx="10" fill="#FFFFFF" stroke="#E6E1D6" stroke-width="1.2"/>
+    <rect x="642" y="322" width="8" height="8" fill="#C2542D"/>
+    <text x="658" y="332" font-family="-apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="19" font-weight="700" fill="#1F1D1A">记忆与画像</text>
+    <g font-family="-apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="17" fill="#3A362F">
+      <text x="642" y="366">PostgreSQL 唯一真相</text>
+      <text x="642" y="394">Redis 窗口快照缓存</text>
+      <text x="642" y="422">用户档案卡 · 会话提要</text>
+      <text x="642" y="450">工具写入 · 预算注入</text>
+    </g>
+  </g>
+
+  <g id="support-4">
+    <rect x="902" y="304" width="242" height="172" rx="10" fill="#FFFFFF" stroke="#E6E1D6" stroke-width="1.2"/>
+    <rect x="924" y="322" width="8" height="8" fill="#C2542D"/>
+    <text x="940" y="332" font-family="-apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="19" font-weight="700" fill="#1F1D1A">可观测指标</text>
+    <g font-family="ui-monospace, Consolas, monospace" font-size="15" fill="#3A362F">
+      <text x="924" y="366">ai_model_* · rag_*</text>
+      <text x="924" y="394">tool_calls_*</text>
+      <text x="924" y="422">intent_* · skill_*</text>
+      <text x="924" y="450">/actuator/prometheus</text>
+    </g>
+  </g>
+</svg>

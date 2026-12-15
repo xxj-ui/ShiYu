@@ -64,6 +64,27 @@ public class DashScopeModelConfig {
     }
 
     /**
+     * 意图识别专用模型：温度 0 求稳定，输出上限小（三路各一个 JSON），不重试
+     * （重试会把 2.5s 的 deadline 吃光）；HTTP 超时对齐 intent.recognition.timeout-ms。
+     */
+    @Bean("intentRecognitionChatModel")
+    public ChatModel intentRecognitionChatModel(
+            @Value("${intent.recognition.max-tokens:128}") int maxTokens,
+            @Value("${intent.recognition.timeout-ms:2500}") long timeoutMs) {
+        log.info("✅ 意图识别模型: provider={}, model={}, maxTokens={}, timeoutMs={}",
+                provider, modelName, maxTokens, timeoutMs);
+        return OpenAiChatModel.builder()
+                .apiKey(apiKey)
+                .modelName(modelName)
+                .baseUrl(baseUrl)
+                .temperature(0.0)
+                .maxTokens(maxTokens)
+                .timeout(Duration.ofMillis(Math.max(timeoutMs, 1000L)))
+                .maxRetries(0)
+                .build();
+    }
+
+    /**
      * 摘要专用模型：温度 0，让同一会话多次整合的结果稳定。
      * 与对话模型分开是为了不把"温度"这种创作参数影响摘要素材。
      */

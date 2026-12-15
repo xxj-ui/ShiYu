@@ -1,5 +1,8 @@
 package com.shanyangcode.infintechatagent.memory.prompt;
 
+import com.shanyangcode.infintechatagent.intent.SkillCatalog;
+import com.shanyangcode.infintechatagent.memory.TurnContext;
+import com.shanyangcode.infintechatagent.memory.TurnContextHolder;
 import com.shanyangcode.infintechatagent.persist.service.ProfileService;
 import com.shanyangcode.infintechatagent.persist.service.SessionSummaryService;
 import lombok.extern.slf4j.Slf4j;
@@ -27,11 +30,14 @@ public class SystemPromptAssembler {
 
     private final ProfileService profileService;
     private final SessionSummaryService sessionSummaryService;
+    private final SkillCatalog skillCatalog;
     private final String basePrompt;
 
-    public SystemPromptAssembler(ProfileService profileService, SessionSummaryService sessionSummaryService) {
+    public SystemPromptAssembler(ProfileService profileService, SessionSummaryService sessionSummaryService,
+                                 SkillCatalog skillCatalog) {
         this.profileService = profileService;
         this.sessionSummaryService = sessionSummaryService;
+        this.skillCatalog = skillCatalog;
         this.basePrompt = loadBase();
     }
 
@@ -59,9 +65,34 @@ public class SystemPromptAssembler {
         if (!summary.isBlank()) {
             sb.append("\n\n[本会话提要]\n").append(summary.strip());
         }
+        appendIntentSections(sb, memoryId);
         log.debug("system prompt base={} profile={} summary={}",
                 basePrompt.length(), profile.length(), summary.length());
         return sb.toString();
+    }
+
+    /**
+     * 本轮技能与情绪段（设计 §5.6）：只在有激活技能 / 情绪为 ANGRY 时追加，其余情况提示词与现状完全一致。
+     */
+    private void appendIntentSections(StringBuilder sb, Object memoryId) {
+        if (memoryId == null) {
+            return;
+        }
+        TurnContext ctx = TurnContextHolder.get(String.valueOf(memoryId));
+        if (ctx == null) {
+            return;
+        }
+        for (String skillName : ctx.getActiveSkills()) {
+            SkillCatalog.Skill skill = skillCatalog.get(skillName);
+            if (skill == null) {
+                continue;
+            }
+            sb.append("\n\n【本轮技能：").append(skill.name()).append("】\n").append(skill.instructions().strip());
+        }
+        if (ctx.isUrgent()) {
+            sb.append("\n\n【用户情绪：ANGRY】\n")
+                    .append("用户情绪激动：先安抚再解决；如需建单，priority 用 URGENT（表示需要人工介入）。");
+        }
     }
 
     /** 便于单测直接构造（不依赖 Spring 与数据库） */

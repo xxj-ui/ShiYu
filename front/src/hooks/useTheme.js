@@ -5,7 +5,7 @@ const THEME_KEY = 'theme';
 /** 深色/浅色主题，写进 <html data-theme> 并持久化 */
 export function useTheme() {
   const [theme, setTheme] = useState(
-    () => localStorage.getItem(THEME_KEY) || 'dark'
+    () => localStorage.getItem(THEME_KEY) || 'light'
   );
 
   useEffect(() => {

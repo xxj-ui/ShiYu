@@ -2,10 +2,11 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import Sidebar from './components/Sidebar.jsx';
 import ChatPanel from './components/ChatPanel.jsx';
 import Toast from './components/Toast.jsx';
+import { ConfirmDialog, InfoDialog } from './components/Dialogs.jsx';
 import { useSessions } from './hooks/useSessions.js';
 import { useTheme } from './hooks/useTheme.js';
 import { useToast } from './hooks/useToast.js';
-import { CHAT_ENDPOINT, sendChatMessage } from './api/chatClient.js';
+import { sendChatMessage } from './api/chatClient.js';
 import { nowTs } from './lib/format.js';
 
 const USER_ID_KEY = 'userId';
@@ -42,6 +43,8 @@ export default function App() {
   const [userId] = useState(getOrCreateUserId);
   const [sending, setSending] = useState(false);
   const [streamingText, setStreamingText] = useState(null);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [dialog, setDialog] = useState(null);
   const controllerRef = useRef(null);
   const ensuredRef = useRef(false);
 
@@ -54,32 +57,88 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  const closeDialog = useCallback(() => setDialog(null), []);
+
+  // 移动端抽屉：Esc 关闭
+  useEffect(() => {
+    if (!drawerOpen) return undefined;
+    const onKey = (e) => {
+      if (e.key === 'Escape') setDrawerOpen(false);
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [drawerOpen]);
+
+  /** 停止生成：保留已收到的半段内容，由 catch 分支收尾 */
+  const handleStop = useCallback(() => {
+    controllerRef.current?.abort();
+  }, []);
+
   const handleNewSession = useCallback(() => {
     // 新建前先中断进行中的请求，避免答案串到别的会话
     controllerRef.current?.abort();
-    const session = createSession();
-    showToast(`已创建会话：${session.sessionId}`);
-  }, [createSession, showToast]);
+    createSession();
+    setDrawerOpen(false);
+  }, [createSession]);
+
+  const handleSelectSession = useCallback(
+    (sessionId) => {
+      if (sessionId !== activeId) {
+        controllerRef.current?.abort();
+        selectSession(sessionId);
+      }
+      setDrawerOpen(false);
+    },
+    [activeId, selectSession]
+  );
 
   const handleDeleteSession = useCallback(
     (sessionId) => {
-      const wasActive = sessionId === activeId;
-      if (wasActive) controllerRef.current?.abort();
-      deleteSession(sessionId);
-      showToast(`已删除会话：${sessionId}`);
+      const target = sessions.find((s) => s.sessionId === sessionId);
+      if (!target) return;
+      setDialog({
+        type: 'confirm',
+        title: '删除会话？',
+        body: `「${target.title}」及其中的 ${target.messages.length} 条消息会被删除，操作不可撤销。`,
+        confirmText: '删除',
+        danger: true,
+        onConfirm: () => {
+          if (sessionId === activeId) controllerRef.current?.abort();
+          deleteSession(sessionId);
+          showToast('已删除会话');
+        },
+      });
     },
-    [activeId, deleteSession, showToast]
+    [sessions, activeId, deleteSession, showToast]
   );
 
   const handleClear = useCallback(() => {
     if (!activeSession) return;
-    clearMessages(activeSession.sessionId);
-    showToast('已清空当前会话消息');
+    const { sessionId, title, messages } = activeSession;
+    if (messages.length === 0) {
+      showToast('当前会话没有消息');
+      return;
+    }
+    setDialog({
+      type: 'confirm',
+      title: '清空当前会话？',
+      body: `将删除「${title}」中的 ${messages.length} 条消息，操作不可撤销。`,
+      confirmText: '清空',
+      danger: true,
+      onConfirm: () => {
+        controllerRef.current?.abort();
+        clearMessages(sessionId);
+        showToast('已清空当前会话消息');
+      },
+    });
   }, [activeSession, clearMessages, showToast]);
 
   const handleSend = useCallback(
     async (text) => {
-      if (sending) return;
+      if (sending) {
+        showToast('正在生成回答，请稍候或点击停止');
+        return;
+      }
 
       const session = activeSession ?? createSession();
       const sessionId = session.sessionId;
@@ -95,8 +154,7 @@ export default function App() {
       const controller = new AbortController();
       controllerRef.current = controller;
 
-      // 后端是非流式接口：模型整段生成完才返回，实测 5~60s，偶尔会被连接重置。
-      // 兜一个 90s 客户端超时，避免用户对着"发送中..."无限等待。
+      // 兜一个 90s 客户端超时，避免用户对着「正在检索」无限等待
       const timedOut = { value: false };
       const timer = setTimeout(() => {
         timedOut.value = true;
@@ -122,7 +180,7 @@ export default function App() {
             sessionId,
             timedOut.value
               ? '请求超时（90s 内后端没有返回）。可能是模型响应慢或到 api.deepseek.com 的连接被重置，请重发一次。'
-              : buffer || '(已中断)'
+              : buffer || '（已停止生成）'
           );
           if (timedOut.value) showToast('请求超时，请重试');
         } else {
@@ -155,29 +213,57 @@ export default function App() {
     ]
   );
 
+  const openInfo = useCallback(() => setDialog({ type: 'info' }), []);
+
   return (
     <>
       <div className="app">
+        <div
+          className={`scrim${drawerOpen ? ' show' : ''}`}
+          onClick={() => setDrawerOpen(false)}
+        />
         <Sidebar
           sessions={sessions}
           activeId={activeId}
           userId={userId}
           theme={theme}
+          drawerOpen={drawerOpen}
           onToggleTheme={toggleTheme}
           onNewSession={handleNewSession}
-          onSelectSession={selectSession}
+          onSelectSession={handleSelectSession}
           onDeleteSession={handleDeleteSession}
+          onOpenInfo={openInfo}
         />
         <ChatPanel
           session={activeSession}
-          endpoint={CHAT_ENDPOINT}
           streamingText={streamingText}
           sending={sending}
           onSend={handleSend}
+          onStop={handleStop}
           onClear={handleClear}
+          onOpenInfo={openInfo}
+          onOpenDrawer={() => setDrawerOpen(true)}
+          onBusy={() => showToast('正在生成回答，请稍候或点击停止')}
         />
       </div>
       <Toast message={toast} />
+      {dialog?.type === 'confirm' && (
+        <ConfirmDialog
+          title={dialog.title}
+          body={dialog.body}
+          confirmText={dialog.confirmText}
+          danger={dialog.danger}
+          onCancel={closeDialog}
+          onConfirm={() => {
+            const run = dialog.onConfirm;
+            setDialog(null);
+            if (run) run();
+          }}
+        />
+      )}
+      {dialog?.type === 'info' && (
+        <InfoDialog session={activeSession} userId={userId} onClose={closeDialog} />
+      )}
     </>
   );
 }

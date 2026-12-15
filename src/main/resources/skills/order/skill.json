@@ -1,0 +1,6 @@
+{
+  "name": "order",
+  "version": "1.0.0",
+  "description": "查询本人订单与物流：最近订单列表、按订单号查详情（状态、商品、金额、物流摘要）。",
+  "tools": ["listMyOrders", "getOrder"]
+}

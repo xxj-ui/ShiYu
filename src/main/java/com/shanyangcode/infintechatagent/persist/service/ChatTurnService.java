@@ -98,10 +98,15 @@ public class ChatTurnService {
 
     /** 快照内容 = 已完成轮的窗口 + 本轮可回放消息，再按参数裁剪一次 */
     private void writeSnapshot(TurnContext context) {
-        List<StoredMessage> all = new java.util.ArrayList<>();
-        if (context.window() != null) {
-            all.addAll(context.window());
+        if (context.window() == null) {
+            // 本轮没走过窗口组装（如 FAQ 直答 / 澄清短路：没有调 AiServices，也就没触发 WindowChatMemory）。
+            // 此时只能看到本轮缓冲，写快照会把历史窗口截成只有这一轮；直接跳过——
+            // 旧快照版本号更小，下一轮按版本校验会回源 DB 重新组装，历史不丢。
+            log.debug("本轮未组装窗口，跳过快照写入 session={} turn={}",
+                    context.getSessionId(), context.getTurnNo());
+            return;
         }
+        List<StoredMessage> all = new java.util.ArrayList<>(context.window());
         all.addAll(context.getBuffer().replayableMessages());
 
         WindowAssembler assembler = new WindowAssembler(windowParams());

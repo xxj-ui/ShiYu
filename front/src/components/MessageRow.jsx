@@ -1,47 +1,68 @@
 import { fmtTime } from '../lib/format.js';
+import { inlineToHtml, parseBlocks } from '../lib/markdown.js';
 import Thinking from './Thinking.jsx';
 
-const AI_AVATAR = '/ai.png';
-const USER_AVATAR = '/user.png';
+const CARET = '<span class="caret"></span>';
 
-/** 一条消息气泡。streaming=true 时：有内容则末尾显示光标，无内容则显示等待计时 */
+function renderBlock(block, key, withCaret) {
+  const caret = withCaret ? CARET : '';
+
+  if (block.type === 'p') {
+    const html = block.lines.map(inlineToHtml).join('<br>') + caret;
+    return <p key={key} dangerouslySetInnerHTML={{ __html: html }} />;
+  }
+
+  if (block.type === 'ul' || block.type === 'ol') {
+    const Tag = block.type;
+    return (
+      <Tag key={key}>
+        {block.items.map((item, i) => {
+          const html = inlineToHtml(item) + (withCaret && i === block.items.length - 1 ? caret : '');
+          return <li key={i} dangerouslySetInnerHTML={{ __html: html }} />;
+        })}
+      </Tag>
+    );
+  }
+
+  if (block.type === 'quote') {
+    return (
+      <blockquote key={key} dangerouslySetInnerHTML={{ __html: inlineToHtml(block.text) + caret }} />
+    );
+  }
+
+  return <h4 key={key} dangerouslySetInnerHTML={{ __html: inlineToHtml(block.text) + caret }} />;
+}
+
+/**
+ * 一条消息：
+ * - 用户消息：右对齐墨色气泡
+ * - AI 消息：左对齐正文（无气泡），支持轻量 Markdown；streaming 时末尾带光标，
+ *   首字节到达前显示等待计时
+ */
 export default function MessageRow({ message, streaming = false }) {
-  const isUser = message.role === 'user';
+  if (message.role === 'user') {
+    return (
+      <div className="msg user">
+        <div className="user-bubble">{message.text}</div>
+        <div className="msg-time">{fmtTime(message.ts)}</div>
+      </div>
+    );
+  }
+
   const waiting = streaming && !message.text;
-
-  const avatar = (
-    <div className={`avatar ${isUser ? 'user' : 'ai'}`}>
-      <img src={isUser ? USER_AVATAR : AI_AVATAR} alt={isUser ? 'User' : 'AI'} />
-    </div>
-  );
-
-  const bubble = (
-    <div className={`bubble ${isUser ? 'user' : 'ai'}`}>
-      {waiting ? (
-        <Thinking />
-      ) : (
-        <>
-          {message.text || (streaming ? '' : ' ')}
-          {streaming && <span className="caret" />}
-        </>
-      )}
-      <div className="meta-line">{fmtTime(message.ts)}</div>
-    </div>
-  );
+  const blocks = waiting ? [] : parseBlocks(message.text || '');
 
   return (
-    <div className={`msg-row ${isUser ? 'user' : 'ai'}`}>
-      {isUser ? (
-        <>
-          {bubble}
-          {avatar}
-        </>
-      ) : (
-        <>
-          {avatar}
-          {bubble}
-        </>
-      )}
-    </div>
+    <article className="msg ai">
+      <div className="msg-head">
+        <span className="msg-author">拾语</span>
+        <span className="msg-time">{fmtTime(message.ts)}</span>
+      </div>
+      <div className="msg-body">
+        {waiting
+          ? <Thinking />
+          : blocks.map((block, i) => renderBlock(block, i, streaming && i === blocks.length - 1))}
+      </div>
+    </article>
   );
 }

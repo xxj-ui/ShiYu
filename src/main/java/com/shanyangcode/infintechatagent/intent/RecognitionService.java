@@ -1,0 +1,130 @@
+package com.shanyangcode.infintechatagent.intent;
+
+import com.shanyangcode.infintechatagent.Monitor.IntentMetricsCollector;
+import com.shanyangcode.infintechatagent.config.IntentProperties;
+import com.shanyangcode.infintechatagent.intent.model.ClarityResult;
+import com.shanyangcode.infintechatagent.intent.model.Emotion;
+import com.shanyangcode.infintechatagent.intent.model.IntentResult;
+import jakarta.annotation.PreDestroy;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.stereotype.Component;
+
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.function.Supplier;
+
+/**
+ * 三路并发识别（设计 §4.2）：意图 / 澄清 / 情绪各自一个 prompt，共享一个 deadline。
+ *
+ * <p>某一路超时、输出非法或抛错 → 该路用默认值并记进 degraded；本方法不抛异常（识别是增强，不是闸门）。
+ */
+@Component
+@Slf4j
+public class RecognitionService {
+
+    private final RecognitionClient client;
+    private final IntentProperties properties;
+    private final IntentMetricsCollector metrics;
+    private final ExecutorService pool;
+
+    public RecognitionService(RecognitionClient client, IntentProperties properties,
+                              IntentMetricsCollector metrics) {
+        this.client = client;
+        this.properties = properties;
+        this.metrics = metrics;
+        int size = Math.max(1, properties.getRecognition().getPoolSize());
+        this.pool = Executors.newFixedThreadPool(size, runnable -> {
+            Thread thread = new Thread(runnable, "intent-recognition");
+            thread.setDaemon(true);
+            return thread;
+        });
+    }
+
+    /**
+     * @param prompt  当前用户消息
+     * @param context 最近对话文本（可为空）；只给意图与澄清两路，情绪只看当前消息
+     */
+    public RecognitionOutcome recognize(String prompt, String context) {
+        String userText = withContext(prompt, context);
+        long deadlineNanos = System.nanoTime()
+                + properties.getRecognition().getTimeoutMs() * 1_000_000L;
+        Set<String> degraded = new LinkedHashSet<>();
+
+        CompletableFuture<IntentResult> intentFuture = CompletableFuture.supplyAsync(
+                () -> timed(RecognitionOutcome.BRANCH_INTENT, () -> client.recognizeIntent(userText)), pool);
+        CompletableFuture<ClarityResult> clarifyFuture = CompletableFuture.supplyAsync(
+                () -> timed(RecognitionOutcome.BRANCH_CLARIFY, () -> client.clarify(userText)), pool);
+        CompletableFuture<Emotion> emotionFuture = properties.getRecognition().isEmotionEnabled()
+                ? CompletableFuture.supplyAsync(
+                () -> timed(RecognitionOutcome.BRANCH_EMOTION, () -> client.emotion(prompt)), pool)
+                : null;
+
+        IntentResult intent = await(RecognitionOutcome.BRANCH_INTENT, intentFuture, deadlineNanos, degraded,
+                new IntentResult(IntentCandidateCatalog.UNKNOWN, List.of()));
+        ClarityResult clarity = await(RecognitionOutcome.BRANCH_CLARIFY, clarifyFuture, deadlineNanos, degraded,
+                new ClarityResult(false, ""));
+        Emotion emotion = emotionFuture == null
+                ? Emotion.UNKNOWN
+                : await(RecognitionOutcome.BRANCH_EMOTION, emotionFuture, deadlineNanos, degraded, Emotion.UNKNOWN);
+
+        return new RecognitionOutcome(intent, clarity, emotion, degraded);
+    }
+
+    private <T> T await(String branch, CompletableFuture<T> future, long deadlineNanos,
+                        Set<String> degraded, T defaultValue) {
+        long remaining = Math.max(deadlineNanos - System.nanoTime(), 0L);
+        try {
+            return future.get(remaining, TimeUnit.NANOSECONDS);
+        } catch (TimeoutException e) {
+            future.cancel(true);
+            degraded.add(branch);
+            metrics.recordRecognitionFailure(branch, "timeout");
+            log.warn("[IntentGate] 识别超时 branch={} timeoutMs={}",
+                    branch, properties.getRecognition().getTimeoutMs());
+            return defaultValue;
+        } catch (ExecutionException e) {
+            degraded.add(branch);
+            Throwable cause = e.getCause() == null ? e : e.getCause();
+            String reason = cause instanceof IllegalArgumentException ? "invalid" : "error";
+            metrics.recordRecognitionFailure(branch, reason);
+            log.warn("[IntentGate] 识别失败 branch={} reason={}: {}", branch, reason, String.valueOf(cause));
+            return defaultValue;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            degraded.add(branch);
+            metrics.recordRecognitionFailure(branch, "error");
+            return defaultValue;
+        }
+    }
+
+    private <T> T timed(String branch, Supplier<T> supplier) {
+        long start = System.nanoTime();
+        boolean success = false;
+        try {
+            T value = supplier.get();
+            success = true;
+            return value;
+        } finally {
+            metrics.recordRecognitionDuration(branch, success, (System.nanoTime() - start) / 1_000_000);
+        }
+    }
+
+    private static String withContext(String prompt, String context) {
+        if (context == null || context.isBlank()) {
+            return prompt;
+        }
+        return "【最近对话】\n" + context.strip() + "\n\n【当前用户消息】\n" + prompt;
+    }
+
+    @PreDestroy
+    public void shutdown() {
+        pool.shutdownNow();
+    }
+}

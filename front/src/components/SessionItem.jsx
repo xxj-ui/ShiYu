@@ -1,44 +1,36 @@
-import { previewOf } from '../lib/format.js';
+import { shortTime } from '../lib/format.js';
+import { TrashIcon } from './icons.jsx';
 
+/** 单条会话：标题 + 时间，hover/focus 时才露出删除按钮 */
 export default function SessionItem({ session, active, onSelect, onDelete }) {
   return (
     <div
       className={`session-item${active ? ' active' : ''}`}
-      onClick={() => onSelect(session.sessionId)}
       role="button"
       tabIndex={0}
+      title={session.title}
+      onClick={() => onSelect(session.sessionId)}
       onKeyDown={(e) => {
-        if (e.key === 'Enter' || e.key === ' ') onSelect(session.sessionId);
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          onSelect(session.sessionId);
+        }
       }}
     >
-      <div className="session-title">
-        <div className="session-title-left">
-          <span className="session-title-text" title={session.title}>
-            {session.title}
-          </span>
-          <span className="pill" title="sessionId">
-            {session.sessionId}
-          </span>
-        </div>
-        <div className="session-actions">
-          <button
-            type="button"
-            className="btn small danger"
-            title="删除会话"
-            onClick={(e) => {
-              e.stopPropagation();
-              onDelete(session.sessionId);
-            }}
-          >
-            删
-          </button>
-        </div>
-      </div>
-      <div className="session-meta">
-        {previewOf(session.messages)}
-        <br />
-        创建：{new Date(session.createdAt).toLocaleString()}
-      </div>
+      <span className="session-title">{session.title}</span>
+      <span className="session-time">{shortTime(session.createdAt)}</span>
+      <button
+        type="button"
+        className="session-del"
+        title="删除会话"
+        aria-label={`删除会话 ${session.title}`}
+        onClick={(e) => {
+          e.stopPropagation();
+          onDelete(session.sessionId);
+        }}
+      >
+        <TrashIcon />
+      </button>
     </div>
   );
 }

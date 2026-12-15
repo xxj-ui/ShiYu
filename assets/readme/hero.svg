@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="380" viewBox="0 0 1200 380" role="img" aria-labelledby="hero-title hero-desc">
+  <title id="hero-title">拾语 ShiYu —— 智能客服 Agent</title>
+  <desc id="hero-desc">拾语把产品与政策问题答准，把订单与工单交给工具，答不了就如实说明并给出人工路径。右侧示意一次知识库检索后的回答：退货运费按原因区分，并标注依据来自知识库文档。</desc>
+
+  <rect width="1200" height="380" rx="20" fill="#FAF8F3"/>
+  <rect x="0.75" y="0.75" width="1198.5" height="378.5" rx="19.25" fill="none" stroke="#E6E1D6" stroke-width="1.5"/>
+
+  <!-- brand seal + eyebrow -->
+  <g id="brand">
+    <rect x="64" y="48" width="40" height="40" rx="6" fill="#C2542D"/>
+    <text x="84" y="76" text-anchor="middle" font-family="Georgia, 'Songti SC', 'Noto Serif SC', serif" font-size="24" font-weight="700" fill="#FAF8F3">拾</text>
+    <text x="118" y="66" font-family="-apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="17" font-weight="600" letter-spacing="1.5" fill="#6B655C">智能客服 AGENT · SHIYU</text>
+    <text x="118" y="91" font-family="ui-monospace, 'SFMono-Regular', Consolas, monospace" font-size="15" fill="#948C7E">答疑 · 意图路由 · 工具调用 · 可观测</text>
+  </g>
+
+  <!-- title block -->
+  <g id="title-block">
+    <text x="64" y="188" font-family="Georgia, 'Songti SC', 'Noto Serif SC', serif" font-size="84" font-weight="700" fill="#1F1D1A">拾语 <tspan font-size="68" font-weight="600" fill="#3A362F">ShiYu</tspan></text>
+    <g font-family="-apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="22" fill="#3A362F">
+      <text x="64" y="236">把产品与政策问题答准，把订单与工单交给工具；</text>
+      <text x="64" y="270">答不了就如实说明，并给出人工路径。</text>
+    </g>
+    <line x1="64" y1="300" x2="700" y2="300" stroke="#E6E1D6" stroke-width="1.2"/>
+    <text x="64" y="334" font-family="-apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="17" letter-spacing="0.4" fill="#6B655C">Spring Boot 3.5 · LangChain4j 1.1 · pgvector · Redis · MCP</text>
+  </g>
+
+  <!-- proof: one grounded answer excerpt -->
+  <g id="project-proof">
+    <rect x="744" y="44" width="392" height="292" rx="12" fill="#FFFFFF" stroke="#E6E1D6" stroke-width="1.2"/>
+
+    <text x="768" y="82" font-family="Georgia, 'Songti SC', 'Noto Serif SC', serif" font-size="19" font-weight="700" fill="#1F1D1A">拾语</text>
+    <text x="812" y="82" font-family="ui-monospace, Consolas, monospace" font-size="15" fill="#948C7E">· 10:42</text>
+
+    <rect x="920" y="96" width="192" height="42" rx="10" fill="#1F1D1A"/>
+    <text x="1016" y="123" text-anchor="middle" font-family="-apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="18" fill="#FAF8F3">退货运费谁承担？</text>
+
+    <g font-family="-apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif" fill="#1F1D1A">
+      <text x="768" y="176" font-size="19">退货运费按原因区分：</text>
+      <circle cx="774" cy="201" r="3" fill="#C2542D"/>
+      <text x="788" y="207" font-size="18">质量问题：平台承担</text>
+      <circle cx="774" cy="229" r="3" fill="#C2542D"/>
+      <text x="788" y="235" font-size="18">无理由退货：扣 10 元基础运费</text>
+    </g>
+
+    <rect x="768" y="260" width="276" height="36" rx="6" fill="#F7E8E0" stroke="#E9C6B6" stroke-width="1"/>
+    <text x="784" y="284" font-family="-apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="16" fill="#A5431F">依据 · 02-政策/退货运费.md</text>
+
+    <text x="768" y="324" font-family="ui-monospace, Consolas, monospace" font-size="15" fill="#948C7E">retrieve → 命中 1 条 · 答案来自知识库</text>
+  </g>
+</svg>

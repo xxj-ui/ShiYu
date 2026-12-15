@@ -1,0 +1,6 @@
+{
+  "name": "goods",
+  "version": "1.0.0",
+  "description": "查询商品信息：价格、库存状态、型号、保修月数。",
+  "tools": ["queryProduct"]
+}

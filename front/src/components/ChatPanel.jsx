@@ -1,9 +1,17 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import MessageRow from './MessageRow.jsx';
 import Composer from './Composer.jsx';
+import { DotsIcon, MenuIcon } from './icons.jsx';
 
 /** 距离底部多少像素以内算「用户还贴着底部」 */
 const STICK_THRESHOLD = 48;
+
+const SUGGESTIONS = [
+  { label: '退货运费谁承担？', q: '退货运费谁承担？' },
+  { label: '七天无理由退货怎么算？', q: '七天无理由退货怎么算？' },
+  { label: '发票怎么开？', q: '发票怎么开？' },
+  { label: '配送范围与时效', q: '配送范围与时效是怎样的？' },
+];
 
 /**
  * 右侧主区：标题栏 + 消息列表 + 输入区。
@@ -20,16 +28,21 @@ const STICK_THRESHOLD = 48;
  */
 export default function ChatPanel({
   session,
-  endpoint,
   streamingText,
   sending,
   onSend,
+  onStop,
   onClear,
+  onOpenInfo,
+  onOpenDrawer,
+  onBusy,
 }) {
   const chatRef = useRef(null);
   const stickRef = useRef(true);
   const rafRef = useRef(0);
+  const menuWrapRef = useRef(null);
   const [showJump, setShowJump] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
 
   const messages = session?.messages ?? [];
   const sessionId = session?.sessionId ?? null;
@@ -94,6 +107,28 @@ export default function ChatPanel({
     scrollToBottom();
   }, [streamingText, sending, scrollToBottom]);
 
+  // 切会话时收起菜单
+  useEffect(() => {
+    setMenuOpen(false);
+  }, [sessionId]);
+
+  // 菜单：点外面或按 Esc 关闭
+  useEffect(() => {
+    if (!menuOpen) return undefined;
+    const handleDown = (e) => {
+      if (menuWrapRef.current && !menuWrapRef.current.contains(e.target)) setMenuOpen(false);
+    };
+    const handleKey = (e) => {
+      if (e.key === 'Escape') setMenuOpen(false);
+    };
+    document.addEventListener('mousedown', handleDown);
+    document.addEventListener('keydown', handleKey);
+    return () => {
+      document.removeEventListener('mousedown', handleDown);
+      document.removeEventListener('keydown', handleKey);
+    };
+  }, [menuOpen]);
+
   useEffect(
     () => () => {
       if (rafRef.current) cancelAnimationFrame(rafRef.current);
@@ -101,79 +136,112 @@ export default function ChatPanel({
     []
   );
 
+  const showWelcome = !session || messages.length === 0;
+
   return (
     <main className="main">
-      <div className="main-header">
-        <div className="main-title">
-          <h1>{session ? session.title : '当前会话'}</h1>
-          <div className="sub">
-            {session ? `sessionId：${session.sessionId}` : 'sessionId：-'}
-          </div>
-        </div>
-        <div className="header-actions">
+      <header className="topbar">
+        <button
+          type="button"
+          className="icon-btn menu-btn"
+          aria-label="打开会话列表"
+          onClick={onOpenDrawer}
+        >
+          <MenuIcon />
+        </button>
+        <h1 className="topbar-title">{session ? session.title : '拾语客服'}</h1>
+        <div className="topbar-actions" ref={menuWrapRef}>
           <button
             type="button"
-            className="btn danger"
-            title="清空当前会话消息"
-            disabled={!session || sending}
-            onClick={onClear}
+            className="icon-btn"
+            aria-label="会话操作"
+            aria-haspopup="menu"
+            aria-expanded={menuOpen}
+            onClick={() => setMenuOpen((v) => !v)}
           >
-            清空消息
+            <DotsIcon />
           </button>
+          {menuOpen && (
+            <div className="menu" role="menu">
+              <button
+                type="button"
+                className="menu-item"
+                role="menuitem"
+                onClick={() => {
+                  setMenuOpen(false);
+                  onClear();
+                }}
+              >
+                清空当前会话
+              </button>
+              <button
+                type="button"
+                className="menu-item"
+                role="menuitem"
+                onClick={() => {
+                  setMenuOpen(false);
+                  onOpenInfo();
+                }}
+              >
+                会话信息
+              </button>
+            </div>
+          )}
         </div>
-      </div>
+      </header>
 
-      <div className="chat-scroll-area">
+      <div className="chat-wrap">
         <div
           className="chat"
           ref={chatRef}
           onScroll={handleScroll}
           onWheel={handleWheel}
+          role="log"
+          aria-live="polite"
+          aria-label="对话内容"
         >
-          {!session && (
-            <div className="empty-hint welcome">
-              <div className="welcome-title">欢迎 👋</div>
-              <div className="welcome-body">
-                左侧新建一个会话，然后在下方输入问题并发送。
-                <br />
-                会自动请求你的后端：<span className="pill">{endpoint}</span>
+          <div className="thread">
+            {showWelcome ? (
+              <div className="welcome">
+                <div className="welcome-eyebrow">拾语 · 智能客服</div>
+                <h2>有什么可以帮你？</h2>
+                <p>
+                  我会依据知识库回答产品、政策与售后流程问题，也可以帮你查订单、登记售后工单。涉及金额争议与责任判定的事项，会如实告诉你该走哪个人工渠道。
+                </p>
+                <div className="chips">
+                  {SUGGESTIONS.map((item) => (
+                    <button
+                      key={item.label}
+                      type="button"
+                      className="chip"
+                      onClick={() => onSend(item.q)}
+                    >
+                      {item.label}
+                    </button>
+                  ))}
+                </div>
               </div>
-            </div>
-          )}
-
-          {session && messages.length === 0 && (
-            <div className="empty-hint welcome">
-              <div className="welcome-title">开始提问 👇</div>
-              <div className="welcome-body">
-                在下方输入问题并发送，会自动请求 <span className="pill">{endpoint}</span>
-                <br />
-                回答会按后端返回的内容逐块填充，期间按钮显示“发送中...”。
-                <br />
-                想回看上面的内容直接往上滚，回答继续生成也不会把你拉回底部。
-              </div>
-            </div>
-          )}
-
-          {session &&
-            messages.map((message, index) => {
-              const isStreamingTarget =
-                sending && index === lastAiIndex && streamingText !== null;
-              return (
-                <MessageRow
-                  key={`${message.role}-${message.ts}-${index}`}
-                  message={
-                    isStreamingTarget ? { ...message, text: streamingText } : message
-                  }
-                  streaming={isStreamingTarget}
-                />
-              );
-            })}
+            ) : (
+              messages.map((message, index) => {
+                const isStreamingTarget = sending && index === lastAiIndex && streamingText !== null;
+                return (
+                  <MessageRow
+                    key={`${message.role}-${message.ts}-${index}`}
+                    message={
+                      isStreamingTarget ? { ...message, text: streamingText } : message
+                    }
+                    streaming={isStreamingTarget}
+                  />
+                );
+              })
+            )}
+          </div>
         </div>
 
         {showJump && (
           <button
             type="button"
-            className="btn small jump-latest"
+            className="jump-latest"
             title="回到最新消息"
             onClick={jumpToLatest}
           >
@@ -182,7 +250,7 @@ export default function ChatPanel({
         )}
       </div>
 
-      <Composer sending={sending} onSend={onSend} />
+      <Composer sending={sending} onSend={onSend} onStop={onStop} onBusy={onBusy} />
     </main>
   );
 }

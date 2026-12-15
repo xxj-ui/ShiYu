@@ -1,9 +1,7 @@
 import { useEffect, useState } from 'react';
 
 /**
- * 等待首个字节时的占位提示。
- * 后端要等模型整段生成完才返回（/api/chat 非流式），期间前端只有空白气泡，
- * 很容易误以为"根本没调接口"，所以这里给出计时器 + 明确文案。
+ * 等待首个字节时的占位提示：明确文案 + 计时，避免用户对着空白气泡干等。
  */
 export default function Thinking() {
   const [seconds, setSeconds] = useState(0);

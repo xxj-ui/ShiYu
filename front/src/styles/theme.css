@@ -1,48 +1,57 @@
-/* ============ 主题变量（与旧版 gpt.html 完全一致，便于对照） ============ */
+/* =========================================================
+   主题变量：纸感编辑风
+   浅色默认（纸白），深色为「夜墨纸」；组件样式只引用变量，不写死色值
+   ========================================================= */
+
 :root {
-  --radius: 18px;
-  --shadow: 0 20px 60px rgba(0, 0, 0, 0.2);
+  --paper: #faf8f3;
+  --surface: #ffffff;
+  --surface-2: #f4f1e9;
+  --ink: #1f1d1a;
+  --ink-2: #3a362f;
+  --muted: #6b655c;
+  --faint: #948c7e;
+  --line: #e6e1d6;
+  --line-strong: #d5cec0;
+  --accent: #c2542d;
+  --accent-ink: #a5431f;
+  --accent-soft: #f7e8e0;
+  --accent-line: #e9c6b6;
+  --user-bg: #1f1d1a;
+  --user-fg: #faf8f3;
+  --danger: #b4372a;
+  --danger-soft: #f8e6e3;
+  --scrim: rgba(31, 29, 26, 0.4);
+  --modal-shadow: 0 18px 50px rgba(31, 29, 26, 0.18);
+  --pop-shadow: 0 10px 28px rgba(31, 29, 26, 0.1);
 
-  /* 默认：夜间主题 */
-  --bg: #071018;
-  --bg2: rgba(255, 255, 255, 0.04);
-  --panel: rgba(255, 255, 255, 0.06);
-  --panel2: rgba(255, 255, 255, 0.08);
-  --stroke: rgba(255, 255, 255, 0.1);
-  --text: rgba(255, 255, 255, 0.92);
-  --muted: rgba(255, 255, 255, 0.65);
-
-  --accent: #60a5fa;
-  --accentSoft: rgba(96, 165, 250, 0.18);
-  --accent2: #34d399;
-  --danger: #ef4444;
-
-  --userBubble: rgba(52, 211, 153, 0.14);
-  --aiBubble: rgba(96, 165, 250, 0.16);
-  --userStroke: rgba(52, 211, 153, 0.26);
-  --aiStroke: rgba(96, 165, 250, 0.28);
+  --serif: 'Noto Serif SC', 'Source Han Serif SC', 'Songti SC', STSong, SimSun, Georgia, serif;
+  --sans: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB',
+    'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif;
+  --mono: ui-monospace, 'SFMono-Regular', 'JetBrains Mono', Consolas, monospace;
 }
 
-[data-theme='light'] {
-  --bg: #f6f8fb;
-  --bg2: rgba(0, 0, 0, 0.03);
-  --panel: rgba(255, 255, 255, 0.85);
-  --panel2: rgba(255, 255, 255, 0.92);
-  --stroke: rgba(15, 23, 42, 0.1);
-  --text: rgba(15, 23, 42, 0.92);
-  --muted: rgba(15, 23, 42, 0.55);
-
-  --shadow: 0 20px 60px rgba(2, 6, 23, 0.1);
-
-  --accent: #3b82f6;
-  --accentSoft: rgba(59, 130, 246, 0.14);
-  --accent2: #10b981;
-  --danger: #ef4444;
-
-  --userBubble: rgba(16, 185, 129, 0.12);
-  --aiBubble: rgba(59, 130, 246, 0.12);
-  --userStroke: rgba(16, 185, 129, 0.22);
-  --aiStroke: rgba(59, 130, 246, 0.22);
+[data-theme='dark'] {
+  --paper: #14120f;
+  --surface: #1c1915;
+  --surface-2: #24201a;
+  --ink: #ede7da;
+  --ink-2: #d5cebf;
+  --muted: #a39b8d;
+  --faint: #7c7568;
+  --line: #2d2821;
+  --line-strong: #3b342b;
+  --accent: #e07a54;
+  --accent-ink: #ee9270;
+  --accent-soft: rgba(224, 122, 84, 0.14);
+  --accent-line: rgba(224, 122, 84, 0.38);
+  --user-bg: #e8e1d2;
+  --user-fg: #1f1d1a;
+  --danger: #e07262;
+  --danger-soft: rgba(224, 114, 98, 0.14);
+  --scrim: rgba(0, 0, 0, 0.55);
+  --modal-shadow: 0 18px 50px rgba(0, 0, 0, 0.5);
+  --pop-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
 }
 
 * {
@@ -57,31 +66,40 @@ body,
 
 body {
   margin: 0;
-  font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial,
-    'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif;
-  color: var(--text);
-  background: radial-gradient(1200px 600px at 20% 10%, rgba(96, 165, 250, 0.22), transparent 60%),
-    radial-gradient(1000px 600px at 80% 20%, rgba(52, 211, 153, 0.16), transparent 55%),
-    radial-gradient(900px 600px at 50% 100%, rgba(59, 130, 246, 0.12), transparent 60%), var(--bg);
+  font-family: var(--sans);
+  font-size: 15px;
+  line-height: 1.6;
+  color: var(--ink);
+  background: var(--paper);
+  -webkit-font-smoothing: antialiased;
   overflow: hidden;
 }
 
-/* 滚动条：两套主题各一份 */
+button {
+  font-family: inherit;
+}
+
+.icon {
+  width: 18px;
+  height: 18px;
+  display: block;
+  flex: none;
+}
+
+.mono {
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 滚动条：克制的细线 */
 .sessions::-webkit-scrollbar,
 .chat::-webkit-scrollbar {
-  width: 10px;
+  width: 8px;
 }
-
 .sessions::-webkit-scrollbar-thumb,
 .chat::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.12);
+  background: var(--line-strong);
   border-radius: 999px;
-  border: 2px solid rgba(0, 0, 0, 0);
-  background-clip: padding-box;
-}
-
-[data-theme='light'] .sessions::-webkit-scrollbar-thumb,
-[data-theme='light'] .chat::-webkit-scrollbar-thumb {
-  background: rgba(15, 23, 42, 0.12);
+  border: 2px solid transparent;
   background-clip: padding-box;
 }

@@ -7,7 +7,9 @@ context: |
 
   ## 项目
   拾语（ShiYu）—— 智能客服 Agent（Java 后端 + RAG/AI Agent 方向的作品集项目）。
-  当前只做答疑与引导：没有工单、订单、身份认证能力，提示词硬约束「不声称已受理、不生成工单号」。
+  已有能力：工具化 RAG 答疑、业务工具（订单/商品只读查询 + 建单 + 查单，走上游接口，演示期用 Mock）、
+  用户偏好档案卡、会话提要。没有身份认证（userId/sessionId 由主系统传入），不做退款/改地址/取消订单。
+  提示词硬约束：工单号只能来自工具返回，回复中的联系方式必须脱敏。
   Spring Boot 3.5.9 / JDK 17 / LangChain4j 1.1.0 / PostgreSQL + pgvector（pg17 镜像）/
   Redis 7 / MyBatis-Plus / Prometheus + Grafana / MCP（Spring AI 1.0.0 服务端）。
   对话模型 DeepSeek（deepseek-flash），嵌入为本地 BGE small zh v1.5（512 维），精排 qwen3-rerank。

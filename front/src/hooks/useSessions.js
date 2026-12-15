@@ -40,7 +40,7 @@ export function useSessions() {
     const sessionId = gen6();
     const session = {
       sessionId,
-      title: `新会话 ${sessionId}`,
+      title: '新对话',
       createdAt: nowTs(),
       messages: [],
     };

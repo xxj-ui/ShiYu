@@ -29,6 +29,18 @@ public final class TurnContext {
     private java.util.UUID userMessageId;
     /** 已完成轮的窗口，本轮内只算一次（版本号不变） */
     private java.util.List<com.shanyangcode.infintechatagent.memory.window.StoredMessage> window;
+    /** 本轮激活的技能名（识别候选对应的 skill）；只在内存中存在，不进历史窗口 */
+    private java.util.Set<String> activeSkills = java.util.Set.of();
+    /** 识别失败 / unknown / 关闭识别时给全量工具（现状行为） */
+    private boolean toolFallback;
+    /** 本轮走的路由：faq / clarify / recognition / fallback */
+    private String route;
+    /** 识别出的候选 id */
+    private String intent;
+    /** 识别出的用户情绪（Emotion 枚举名） */
+    private String emotion;
+    /** 愤怒标记：系统提示词追加安抚与建单优先级提示 */
+    private boolean urgent;
 
     public TurnContext(Long userId, Long sessionId, ClientEnv env, int version, int turnNo, long epochMillis) {
         this.userId = userId;
@@ -67,5 +79,31 @@ public final class TurnContext {
 
     public void attachWindow(java.util.List<com.shanyangcode.infintechatagent.memory.window.StoredMessage> window) {
         this.window = window;
+    }
+
+    public void setActiveSkills(java.util.Set<String> activeSkills) {
+        this.activeSkills = activeSkills == null || activeSkills.isEmpty()
+                ? java.util.Set.of()
+                : java.util.Collections.unmodifiableSet(new java.util.LinkedHashSet<>(activeSkills));
+    }
+
+    public void setToolFallback(boolean toolFallback) {
+        this.toolFallback = toolFallback;
+    }
+
+    public void setRoute(String route) {
+        this.route = route;
+    }
+
+    public void setIntent(String intent) {
+        this.intent = intent;
+    }
+
+    public void setEmotion(String emotion) {
+        this.emotion = emotion;
+    }
+
+    public void setUrgent(boolean urgent) {
+        this.urgent = urgent;
     }
 }

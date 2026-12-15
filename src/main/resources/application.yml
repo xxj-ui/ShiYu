@@ -96,7 +96,7 @@ bigmodel:
 
 # 知识库目录：相对仓库根目录，clone 下来即可用；换语料只改这里
 rag:
-  docs-path: ./docs-kb
+  docs-path: ./src/main/resources/docs
 
 # MyBatis-Plus（顶级前缀，不是 spring.mybatis-plus；写错位置不报错，只是静默不生效）
 mybatis-plus:
@@ -169,3 +169,15 @@ business:
   gateway: mock                 # mock=演示数据（上游未就绪）；http=接上游接口（待实现）
   mock:
     data-path: ./data/mock      # 演示数据目录；data/local 不提交，真实导出数据放那里
+
+# 意图识别（openspec: add-intent-routing；设计见 docs/design/意图识别设计.md）
+intent:
+  enabled: true                 # 总开关：false 时整条链路跳过，行为回到现状（全量工具）
+  faq:
+    enabled: true               # FAQ 精确快答（resources/faq/faq.json）
+  recognition:
+    enabled: true               # 三路并发识别（意图 / 澄清 / 情绪）
+    timeout-ms: 2500            # 三路共享 deadline（毫秒）
+    pool-size: 6                # 并发线程池
+    emotion-enabled: true       # 情绪识别开关（关掉只跑意图 + 澄清两路）
+    max-tokens: 128             # 每路模型输出上限

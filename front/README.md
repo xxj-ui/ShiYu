@@ -1,6 +1,6 @@
 # ByteCoach 前端（React + Vite）
 
-由 `src/main/resources/front/gpt.html`（单文件版）重构而来，**界面、配色、交互与原版一致**，只是拆成了组件 + hooks。
+设计为纸感编辑风（米白纸底 / 墨黑字 / 单一赭橙强调色），浅色默认、深色可切换；交互原型见仓库根目录 `prototype/`。最初由 `src/main/resources/front/gpt.html`（单文件版）重构而来，现已按新设计重做视觉层。
 
 ## 快速开始
 
@@ -18,26 +18,30 @@ npm run dev          # http://localhost:5173
 front/
 ├─ index.html                     入口 HTML（含防闪白的主题初始化）
 ├─ vite.config.js                 端口 5173 + /api 代理到 10010
-├─ public/                        静态资源，URL 直接是 /ai.png、/user.png
 └─ src/
    ├─ main.jsx                    挂载 React，引入两份全局样式
-   ├─ App.jsx                     唯一的状态中枢：主题/会话/发送/中断
+   ├─ App.jsx                     唯一的状态中枢：主题/会话/发送/停止/弹层
    ├─ api/
    │  └─ chatClient.js            与后端的全部契约（端点、SSE 兼容、流式读取）
    ├─ hooks/
    │  ├─ useSessions.js           会话 + 消息，localStorage 持久化
-   │  ├─ useTheme.js              深/浅主题
+   │  ├─ useTheme.js              深/浅主题（默认浅色）
    │  └─ useToast.js              底部提示
    ├─ components/                 纯展示组件，动作靠 props 回调
-   │  ├─ Sidebar.jsx              左侧栏（品牌/主题/新建/列表/userId）
-   │  ├─ SessionItem.jsx          单条会话
-   │  ├─ ChatPanel.jsx            右侧主区（标题/消息/输入区）
-   │  ├─ MessageRow.jsx           一条气泡（含流式光标）
-   │  ├─ Composer.jsx             输入区（Enter 发送、自动长高）
+   │  ├─ Sidebar.jsx              左侧栏（品牌/主题/新建/按日期分组的会话/用户入口）
+   │  ├─ SessionItem.jsx          单条会话（标题 + 时间 + hover 删除）
+   │  ├─ ChatPanel.jsx            右侧主区（顶栏菜单/欢迎区/消息/输入区/滚动跟随）
+   │  ├─ MessageRow.jsx           一条消息（AI 正文 Markdown，用户气泡）
+   │  ├─ Composer.jsx             输入区（Enter 发送、自动长高、停止生成）
+   │  ├─ Thinking.jsx             等待首字节的文案 + 计时
+   │  ├─ Dialogs.jsx              确认弹层 + 会话信息弹层
+   │  ├─ icons.jsx                细线 SVG 图标
    │  └─ Toast.jsx
-   ├─ lib/format.js               时间戳、随机 id、标题截断
+   ├─ lib/
+   │  ├─ format.js                时间戳、随机 id、标题截断、日期分组
+   │  └─ markdown.js              轻量 Markdown 解析（段落/列表/引用/加粗/代码）
    └─ styles/
-      ├─ theme.css                主题变量（与原版 CSS 变量一一对应）
+      ├─ theme.css                主题变量（浅色默认 + 深色「夜墨纸」）
       └─ app.css                  布局与组件样式
 ```
 
@@ -52,10 +56,9 @@ front/
 
 | 用途 | 方法 | 请求体 | 返回 |
 |---|---|---|---|
-| 聊天（当前使用） | `POST /api/chat` | `{userId, sessionId, prompt}` | 纯文本 |
-| 真流式（备用） | `POST /api/streamChat` | 同上 | `text/event-stream`，`data: xxx\n\n` |
+| 真流式（当前使用） | `POST /api/streamChat` | `{userId, sessionId, prompt}` | `text/event-stream`，`data: xxx\n\n` |
+| 非流式（备用） | `POST /api/chat` | 同上 | 纯文本 |
 | 多 Agent | `POST /api/multiAgentChat` | 同上 | 纯文本 |
-| 写入知识 | `POST /api/insert` | `{question, answer}` | 结果文本 |
 
 - `userId`：首次进入随机 6 位，存 `localStorage.userId`；后端按 `userId:sessionId` 隔离 Redis 记忆
 - `sessionId`：新建会话时随机 6 位
@@ -96,6 +99,7 @@ npm run build          # 产物在 front/dist
 | 状态 | 全局 `state` 对象 + 手写重渲染 | hooks，组件按需更新 |
 | 流式渲染 | 每个 chunk 直接改 DOM | chunk 只更新 `streamingText`，结束时一次性落库 |
 | 接口地址 | 写死 `http://localhost:10010/api/chat` | 默认同源 `/api/chat`（可 `VITE_API_BASE` 覆盖） |
-| 头像 | `./ai.png`（与 html 同目录） | `public/ai.png` → `/ai.png` |
+| 头像 | `./ai.png`（与 html 同目录） | 已移除头像图片，改为文字署名「拾语」 |
+| 主题默认 | 深色 | 浅色纸感默认，深色可切换 |
 
-功能对齐：深/浅主题、新建/删除/清空会话、Enter 发送、Shift+Enter 换行、输入框自适应高度、发送中禁用、中断请求、底部 toast、窄屏隐藏侧栏。
+当前交互：深浅主题切换（默认浅色）、新建/切换/删除（二次确认）会话、清空当前会话（确认）、会话信息弹层（sessionId / userId / 接口）、发送/停止生成、AI 回答轻量 Markdown 渲染、等待计时、滚动跟随与「↓ 最新」、窄屏侧栏抽屉。

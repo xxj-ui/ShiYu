@@ -4,6 +4,7 @@ package com.shanyangcode.infintechatagent.controller;
 import com.shanyangcode.infintechatagent.Monitor.MonitorContext;
 import com.shanyangcode.infintechatagent.Monitor.MonitorContextHolder;
 import com.shanyangcode.infintechatagent.ai.AiChat;
+import com.shanyangcode.infintechatagent.intent.IntentGate;
 import com.shanyangcode.infintechatagent.memory.TurnContext;
 import com.shanyangcode.infintechatagent.memory.TurnContextHolder;
 import com.shanyangcode.infintechatagent.model.dto.ChatRequest;
@@ -22,6 +23,7 @@ import reactor.core.publisher.Flux;
 import reactor.core.publisher.SignalType;
 
 import java.nio.charset.StandardCharsets;
+import java.util.Optional;
 
 /**
  * AI聊天控制器
@@ -44,6 +46,9 @@ public class AiChatController {
     @Resource
     private ChatTurnService chatTurnService; // 轮的开始与结束（分配轮号、落库、写快照）
 
+    @Resource
+    private IntentGate intentGate; // 意图识别统一入口：FAQ 快答 → 三路并发识别 → Skill 激活
+
 
     /**
      * POST方式聊天接口
@@ -59,7 +64,22 @@ public class AiChatController {
                 .userId(chatRequest.getUserId()).sessionId(chatRequest.getSessionId()).build());
         boolean ok = false;
         try {
-            String answer = aiChat.chat(ctx.memoryId(), chatRequest.getPrompt());
+            String prompt = chatRequest.getPrompt();
+            // ① FAQ 精确快答：命中直接回答（0 次模型调用），落库后返回
+            Optional<String> direct = intentGate.directAnswer(ctx, prompt);
+            if (direct.isPresent()) {
+                intentGate.commitDirect(ctx, prompt, direct.get());
+                ok = true;
+                return direct.get();
+            }
+            // ②③ 三路并发识别 → 候选校验 / Skill 激活；澄清短路时直接返回追问
+            Optional<String> clarify = intentGate.prepare(ctx, prompt);
+            if (clarify.isPresent()) {
+                intentGate.commitDirect(ctx, prompt, clarify.get());
+                ok = true;
+                return clarify.get();
+            }
+            String answer = aiChat.chat(ctx.memoryId(), prompt);
             ok = true;
             return answer;
         } finally {
@@ -96,17 +116,32 @@ public class AiChatController {
             TurnContext ctx = chatTurnService.begin(chatRequest, userAgent, acceptLanguage);
             TurnContextHolder.set(ctx);
             MonitorContextHolder.setContext(context);
-            return aiChat.streamChat(ctx.memoryId(), chatRequest.getPrompt())
-                    .doFinally(signal -> {
-                        // 只有正常结束才算成功轮；异常/客户端断开不写 ai 行、不推进版本
-                        if (signal == SignalType.ON_COMPLETE) {
-                            closeTurn(ctx);
-                        } else {
-                            abandonTurn(ctx, "流式结束信号=" + signal);
-                        }
-                        MonitorContextHolder.clearContext();
-                        TurnContextHolder.clear(ctx.memoryId());
-                    });
+            String prompt = chatRequest.getPrompt();
+            Flux<String> body;
+            // ① FAQ 精确快答 / ② 识别 + 澄清短路：命中就直接返回单段文本流
+            Optional<String> direct = intentGate.directAnswer(ctx, prompt);
+            if (direct.isPresent()) {
+                intentGate.commitDirect(ctx, prompt, direct.get());
+                body = Flux.just(direct.get());
+            } else {
+                Optional<String> clarify = intentGate.prepare(ctx, prompt);
+                if (clarify.isPresent()) {
+                    intentGate.commitDirect(ctx, prompt, clarify.get());
+                    body = Flux.just(clarify.get());
+                } else {
+                    body = aiChat.streamChat(ctx.memoryId(), prompt);
+                }
+            }
+            return body.doFinally(signal -> {
+                // 只有正常结束才算成功轮；异常/客户端断开不写 ai 行、不推进版本
+                if (signal == SignalType.ON_COMPLETE) {
+                    closeTurn(ctx);
+                } else {
+                    abandonTurn(ctx, "流式结束信号=" + signal);
+                }
+                MonitorContextHolder.clearContext();
+                TurnContextHolder.clear(ctx.memoryId());
+            });
         });
 
         return new ResponseEntity<>(flux, headers, org.springframework.http.HttpStatus.OK);
