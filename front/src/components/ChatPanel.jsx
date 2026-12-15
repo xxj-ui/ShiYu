@@ -43,6 +43,10 @@ export default function ChatPanel({
 }) {
   const chatRef = useRef(null);
   const stickRef = useRef(true);
+  /** 流式回答时是否自动跟随底部：发送那一刻起为 false，用户点「↓ 最新」或自己滚到底才恢复 */
+  const followRef = useRef(true);
+  /** 程序滚动期间忽略 scroll 事件对 followRef 的改写，避免「定位到自己消息」被当作用户回到最新 */
+  const programmaticRef = useRef(false);
   const rafRef = useRef(0);
   const pendingScrollRef = useRef(null);
   const prevRef = useRef({ sessionId: null, userCount: 0 });
@@ -71,7 +75,13 @@ export default function ChatPanel({
       rafRef.current = 0;
       const run = pendingScrollRef.current;
       pendingScrollRef.current = null;
-      if (run) run(chatRef.current);
+      if (!run) return;
+      programmaticRef.current = true;
+      run(chatRef.current);
+      // 下一帧才放开：滚动事件在本帧渲染更新里派发，晚于它的回调才算用户自己的滚动
+      requestAnimationFrame(() => {
+        programmaticRef.current = false;
+      });
     });
   }, []);
 
@@ -109,6 +119,10 @@ export default function ChatPanel({
     if (!el) return;
     const distance = el.scrollHeight - el.scrollTop - el.clientHeight;
     markStick(distance <= STICK_THRESHOLD);
+    // 只有用户自己滚到底才恢复流式跟随；程序滚动（发送定位 / 回到底部）不算
+    if (!programmaticRef.current) {
+      followRef.current = distance <= STICK_THRESHOLD;
+    }
   }, [markStick]);
 
   /** 上滚的第一下就脱钩，不用等滚过阈值，手感更跟手 */
@@ -118,35 +132,45 @@ export default function ChatPanel({
       const el = chatRef.current;
       // 内容还没撑出滚动条时上滚没有意义，不脱钩
       if (!el || el.scrollHeight - el.clientHeight < STICK_THRESHOLD * 2) return;
+      followRef.current = false;
       markStick(false);
     },
     [markStick]
   );
 
   const jumpToLatest = useCallback(() => {
+    followRef.current = true;
     markStick(true);
     const el = chatRef.current;
     if (el) el.scrollTop = el.scrollHeight;
   }, [markStick]);
 
-  // 切会话 / 清空 → 回到底部；用户新发了一条 → 跳到刚发出的那条用户消息
+  // 切会话 / 清空 → 回到底部并恢复跟随；用户新发了一条 → 只定位到他这条，回答生成期间不自动滚
   useEffect(() => {
     const prev = prevRef.current;
     prevRef.current = { sessionId, userCount };
     const sentNewMessage = prev.sessionId === sessionId && userCount > prev.userCount;
     if (sentNewMessage) {
+      followRef.current = false;
       scrollToLastUser();
       return;
     }
+    followRef.current = true;
     markStick(true);
     scrollToBottom();
   }, [sessionId, messages.length, userCount, markStick, scrollToBottom, scrollToLastUser]);
 
-  // 流式增量与收尾：只有用户还贴底才跟随
+  // 流式增量：只有用户主动要跟随（点「↓ 最新」或自己滚到底）才滚；否则只刷新离底状态
   useEffect(() => {
-    if (!stickRef.current) return;
-    scrollToBottom();
-  }, [streamingText, sending, scrollToBottom]);
+    if (followRef.current) {
+      scrollToBottom();
+      return;
+    }
+    const el = chatRef.current;
+    if (!el) return;
+    const distance = el.scrollHeight - el.scrollTop - el.clientHeight;
+    markStick(distance <= STICK_THRESHOLD);
+  }, [streamingText, sending, scrollToBottom, markStick]);
 
   // 切会话时收起菜单
   useEffect(() => {
