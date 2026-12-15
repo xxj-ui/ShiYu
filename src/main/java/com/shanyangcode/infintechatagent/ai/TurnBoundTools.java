@@ -1,6 +1,9 @@
 package com.shanyangcode.infintechatagent.ai;
 
+import com.shanyangcode.infintechatagent.Monitor.AgentTracing;
 import com.shanyangcode.infintechatagent.memory.TurnContext;
+import io.micrometer.tracing.Span;
+import io.micrometer.tracing.Tracer;
 import com.shanyangcode.infintechatagent.memory.TurnContextHolder;
 import com.shanyangcode.infintechatagent.Monitor.ToolMetricsCollector;
 import dev.langchain4j.agent.tool.Tool;
@@ -68,16 +71,30 @@ public final class TurnBoundTools {
                 TurnContextHolder.bind(ctx);
                 borrowed = true;
             }
-            try {
+            // 工具常跑在模型客户端线程上，用轮上下文里存的父 span 把工具 span 接回同一棵 trace
+            Span parent = ctx != null && ctx.getTraceParent() != null ? ctx.getTraceParent() : AgentTracing.current();
+            Span span = AgentTracing.start("tool." + name, parent);
+            span.tag("tool", name);
+            try (Tracer.SpanInScope ignored = AgentTracing.withSpan(span)) {
                 String output = delegate.execute(request, memoryId);
                 success = true;
+                span.tag("ok", "true");
                 return output;
+            } catch (RuntimeException e) {
+                span.error(e).tag("ok", "false");
+                throw e;
             } finally {
                 if (borrowed) {
                     TurnContextHolder.unbind();
                 }
+                long elapsedMs = (System.nanoTime() - start) / 1_000_000;
+                span.tag("duration_ms", String.valueOf(elapsedMs));
+                span.end();
+                if (ctx != null) {
+                    ctx.recordToolCall(name, success, elapsedMs);
+                }
                 if (metrics != null) {
-                    metrics.recordCall(name, success, (System.nanoTime() - start) / 1_000_000);
+                    metrics.recordCall(name, success, elapsedMs);
                 }
             }
         };

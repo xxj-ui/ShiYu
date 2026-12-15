@@ -1,9 +1,14 @@
 package com.shanyangcode.infintechatagent.Monitor;
 
+import com.shanyangcode.infintechatagent.memory.TurnContext;
+import com.shanyangcode.infintechatagent.memory.TurnContextHolder;
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.agent.tool.ToolSpecification;
 import dev.langchain4j.service.tool.ToolExecutor;
+import com.shanyangcode.infintechatagent.Monitor.AgentTracing;
 import dev.langchain4j.service.tool.ToolProvider;
+import io.micrometer.tracing.Span;
+import io.micrometer.tracing.Tracer;
 import dev.langchain4j.service.tool.ToolProviderRequest;
 import dev.langchain4j.service.tool.ToolProviderResult;
 
@@ -42,12 +47,26 @@ public class InstrumentedToolProvider implements ToolProvider {
         return (ToolExecutionRequest request, Object memoryId) -> {
             long start = System.nanoTime();
             boolean success = false;
-            try {
+            TurnContext ctx = memoryId == null ? null : TurnContextHolder.get(String.valueOf(memoryId));
+            Span parent = ctx != null && ctx.getTraceParent() != null ? ctx.getTraceParent() : AgentTracing.current();
+            Span span = AgentTracing.start("tool." + toolName, parent);
+            span.tag("tool", toolName).tag("remote", "mcp");
+            try (Tracer.SpanInScope ignored = AgentTracing.withSpan(span)) {
                 String output = executor.execute(request, memoryId);
                 success = true;
+                span.tag("ok", "true");
                 return output;
+            } catch (RuntimeException ex) {
+                span.error(ex).tag("ok", "false");
+                throw ex;
             } finally {
-                metrics.recordCall(toolName, success, (System.nanoTime() - start) / 1_000_000);
+                long elapsedMs = (System.nanoTime() - start) / 1_000_000;
+                span.tag("duration_ms", String.valueOf(elapsedMs));
+                span.end();
+                if (ctx != null) {
+                    ctx.recordToolCall(toolName, success, elapsedMs);
+                }
+                metrics.recordCall(toolName, success, elapsedMs);
             }
         };
     }

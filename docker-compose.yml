@@ -77,12 +77,29 @@ services:
       - ./docker/grafana/provisioning:/etc/grafana/provisioning:ro
     depends_on:
       - prometheus
+      - tempo
+    networks: [bytecoach-net]
+
+  # ---------- 链路追踪：Tempo（只收 OTLP，供 Grafana 看 trace 瀑布图） ----------
+  tempo:
+    image: grafana/tempo:latest
+    container_name: bytecoach-tempo
+    restart: unless-stopped
+    command: ["-config.file=/etc/tempo/tempo.yml"]
+    ports:
+      - "4317:4317"     # OTLP gRPC
+      - "4318:4318"     # OTLP HTTP（应用推送到这里）
+      - "3200:3200"     # Tempo 查询接口（Grafana 数据源）
+    volumes:
+      - ./docker/tempo/tempo.yml:/etc/tempo/tempo.yml:ro
+      - tempodata:/var/tempo
     networks: [bytecoach-net]
 
 volumes:
   pgdata:
   redisdata:
   grafanadata:
+  tempodata:
 
 networks:
   bytecoach-net:

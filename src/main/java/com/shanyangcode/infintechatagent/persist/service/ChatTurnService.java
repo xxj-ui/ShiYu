@@ -1,7 +1,9 @@
 package com.shanyangcode.infintechatagent.persist.service;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.shanyangcode.infintechatagent.Monitor.AgentTracing;
 import com.shanyangcode.infintechatagent.config.ChatMemoryConfig;
+import com.shanyangcode.infintechatagent.Monitor.TurnMetricsCollector;
 import com.shanyangcode.infintechatagent.memory.TurnContext;
 import com.shanyangcode.infintechatagent.memory.env.ClientEnv;
 import com.shanyangcode.infintechatagent.memory.env.ClientEnvParser;
@@ -14,6 +16,8 @@ import com.shanyangcode.infintechatagent.model.dto.ChatRequest;
 import com.shanyangcode.infintechatagent.persist.dto.ChatMessageEvent;
 import com.shanyangcode.infintechatagent.persist.dto.TurnStart;
 import com.shanyangcode.infintechatagent.persist.mapper.ChatSessionMapper;
+import io.micrometer.tracing.Span;
+import com.shanyangcode.infintechatagent.persist.mapper.ChatTurnMetricMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -36,6 +40,8 @@ public class ChatTurnService {
     private final WindowSnapshotCache snapshotCache;
     private final ChatMemoryConfig memoryConfig;
     private final ObjectMapper objectMapper;
+    private final ChatTurnMetricMapper turnMetricMapper;
+    private final TurnMetricsCollector turnMetricsCollector;
 
     /** 轮开始：确保会话行存在、原子分配轮号、冻结版本号 */
     public TurnContext begin(ChatRequest request, String userAgent, String acceptLanguage) {
@@ -50,19 +56,26 @@ public class ChatTurnService {
             log.debug("请求未带 timezone，按 {} 处理 session={}", env.timezone(), sessionId);
         }
 
-        chatSessionMapper.ensureSession(userId, sessionId);
-        TurnStart start = chatSessionMapper.beginTurn(userId, sessionId,
-                env.timezone(), env.uiLang(), toJson(env));
-        if (start == null || start.getVersion() == null || start.getTurnNo() == null) {
-            throw new IllegalStateException("分配轮号失败: session=" + sessionId);
-        }
+        Span outer = AgentTracing.current();
+        return AgentTracing.traced("turn.begin", outer, span -> {
+            chatSessionMapper.ensureSession(userId, sessionId);
+            TurnStart start = chatSessionMapper.beginTurn(userId, sessionId,
+                    env.timezone(), env.uiLang(), toJson(env));
+            if (start == null || start.getVersion() == null || start.getTurnNo() == null) {
+                throw new IllegalStateException("分配轮号失败: session=" + sessionId);
+            }
 
-        TurnContext context = new TurnContext(userId, sessionId, env,
-                start.getVersion(), start.getTurnNo(), System.currentTimeMillis());
-        log.info("turn begin session={} turn={} version={} tz={} lang={} client={}",
-                sessionId, start.getTurnNo(), start.getVersion(),
-                env.timezone(), env.uiLang(), env.os() + "/" + env.browser());
-        return context;
+            TurnContext context = new TurnContext(userId, sessionId, env,
+                    start.getVersion(), start.getTurnNo(), System.currentTimeMillis());
+            // 本轮后续的模型 / 工具 / 收尾 span 都挂到外层 span（HTTP 入口）上，跨线程也能接回同一棵 trace
+            context.setTraceParent(outer != null ? outer : span);
+            span.tag("turn_no", String.valueOf(start.getTurnNo()))
+                    .tag("version", String.valueOf(start.getVersion()));
+            log.info("turn begin session={} turn={} version={} tz={} lang={} client={}",
+                    sessionId, start.getTurnNo(), start.getVersion(),
+                    env.timezone(), env.uiLang(), env.os() + "/" + env.browser());
+            return context;
+        });
     }
 
     /** 首次组装窗口前把本轮提问落库（幂等由 message_id 主键保证） */
@@ -82,22 +95,86 @@ public class ChatTurnService {
      */
     @Transactional
     public void finish(TurnContext context) {
-        List<ChatMessageEvent> events = context.getBuffer().flushEvents();
-        chatMessagePersistService.persistAll(events);
-        int updated = chatSessionMapper.completeTurn(context.getUserId(), context.getSessionId(), context.getTurnNo());
+        AgentTracing.tracedRun("memory.turn.finish", context.getTraceParent(), span -> {
+            tagTurn(span, context, "ok");
+            List<ChatMessageEvent> events = context.getBuffer().flushEvents();
+            chatMessagePersistService.persistAll(events);
+            int updated = chatSessionMapper.completeTurn(context.getUserId(), context.getSessionId(), context.getTurnNo());
+
+            try {
+                writeSnapshot(context);
+            } catch (Exception e) {
+                log.warn("窗口快照写入失败（不影响本轮结果）session={}: {}", context.getSessionId(), e.getMessage());
+            }
+
+            span.tag("events", String.valueOf(events.size()));
+            log.info("turn finish session={} turn={} events={} completedTurnUpdated={}",
+                    context.getSessionId(), context.getTurnNo(), events.size(), updated);
+            recordObservation(context, "ok", null);
+        });
+    }
+
+    /** 轮收尾 span 的公共标签：路由 / 意图 / 情绪 / 技能 / 工具清单 */
+    private static void tagTurn(Span span, TurnContext context, String status) {
+        span.tag("status", status)
+                .tag("route", String.valueOf(context.getRoute()))
+                .tag("intent", String.valueOf(context.getIntent()))
+                .tag("emotion", String.valueOf(context.getEmotion()));
+        if (!context.getActiveSkills().isEmpty()) {
+            span.tag("skills", String.join(",", context.getActiveSkills()));
+        }
+        List<TurnContext.ToolObservation> tools = context.getToolObservations();
+        span.tag("tool_count", String.valueOf(tools.size()));
+        if (!tools.isEmpty()) {
+            span.tag("tools", tools.stream().map(TurnContext.ToolObservation::name)
+                    .collect(java.util.stream.Collectors.joining(",")));
+        }
+    }
+
+    /** 失败/取消的轮也留一条观测记录（耗时 + 已发生的工具调用 + 原因），便于排查 */
+    public void recordAbandoned(TurnContext context, String reason) {
+        AgentTracing.tracedRun("memory.turn.finish", context.getTraceParent(), span -> {
+            tagTurn(span, context, "abandoned");
+            span.tag("note", truncate(reason, 120));
+            recordObservation(context, "abandoned", reason);
+        });
+    }
+
+    /**
+     * 轮次观测落库 + 报指标：耗时、路由/意图/情绪/技能、本轮实际调用的工具（名/成败/耗时）。
+     * 观测是旁路，写失败只记日志，不影响本轮结果。
+     */
+    private void recordObservation(TurnContext context, String status, String note) {
+        long durationMs = Math.max(0, System.currentTimeMillis() - context.getStartedAtMillis());
+        List<TurnContext.ToolObservation> tools = context.getToolObservations();
+
+        turnMetricsCollector.recordTurn(context.getRoute(), status, durationMs, tools.size());
 
         try {
-            writeSnapshot(context);
+            String skills = context.getActiveSkills().isEmpty() ? null : String.join(",", context.getActiveSkills());
+            turnMetricMapper.insertMetric(context.getUserId(), context.getSessionId(), context.getTurnNo(), status,
+                    context.getRoute(), context.getIntent(), context.getEmotion(), skills,
+                    (int) Math.min(durationMs, Integer.MAX_VALUE), tools.size(),
+                    objectMapper.writeValueAsString(tools), truncate(note, 200));
         } catch (Exception e) {
-            log.warn("窗口快照写入失败（不影响本轮结果）session={}: {}", context.getSessionId(), e.getMessage());
+            log.warn("轮次观测落库失败（不影响本轮结果）session={} turn={}: {}",
+                    context.getSessionId(), context.getTurnNo(), e.getMessage());
         }
+    }
 
-        log.info("turn finish session={} turn={} events={} completedTurnUpdated={}",
-                context.getSessionId(), context.getTurnNo(), events.size(), updated);
+    private static String truncate(String s, int max) {
+        return s == null || s.length() <= max ? s : s.substring(0, max);
     }
 
     /** 快照内容 = 已完成轮的窗口 + 本轮可回放消息，再按参数裁剪一次 */
     private void writeSnapshot(TurnContext context) {
+        AgentTracing.tracedRun("memory.snapshot.put", context.getTraceParent(), span -> {
+            span.tag("version", String.valueOf(context.getVersion()));
+            writeSnapshotInner(context);
+        });
+    }
+
+    private void writeSnapshotInner(TurnContext context) {
         if (context.window() == null) {
             // 本轮没走过窗口组装（如 FAQ 直答 / 澄清短路：没有调 AiServices，也就没触发 WindowChatMemory）。
             // 此时只能看到本轮缓冲，写快照会把历史窗口截成只有这一轮；直接跳过——

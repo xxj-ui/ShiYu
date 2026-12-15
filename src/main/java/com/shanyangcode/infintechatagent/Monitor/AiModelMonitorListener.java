@@ -8,7 +8,9 @@ import dev.langchain4j.model.chat.listener.ChatModelErrorContext;
 import dev.langchain4j.model.chat.listener.ChatModelListener;
 import dev.langchain4j.model.chat.listener.ChatModelRequestContext;
 import dev.langchain4j.model.chat.listener.ChatModelResponseContext;
+import com.shanyangcode.infintechatagent.Monitor.AgentTracing;
 import dev.langchain4j.model.output.TokenUsage;
+import io.micrometer.tracing.Span;
 import jakarta.annotation.Resource;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
@@ -25,16 +27,23 @@ public class AiModelMonitorListener implements ChatModelListener {
 
     private static final String MONITOR_CONTEXT_KEY = "monitor_context";
 
+    private static final String SPAN_KEY = "llm_span";
+
     @Resource
     private AiModelMetricsCollector aiModelMetricsCollector;
 
 
     @Override
     public void onRequest(ChatModelRequestContext requestContext) {
-
         requestContext.attributes().put(START_TIME_KEY, Instant.now());
         // 从监控上下文中获取信息
         MonitorContext context = MonitorContextHolder.getContext();
+        String modelNameForSpan = requestContext.chatRequest().modelName();
+        Span parent = context != null && context.getTraceParent() != null
+                ? context.getTraceParent() : AgentTracing.current();
+        Span llmSpan = AgentTracing.start("llm.call", parent);
+        llmSpan.tag("model", String.valueOf(modelNameForSpan));
+        requestContext.attributes().put(SPAN_KEY, llmSpan);
 
         if (context == null) {
             // 记录错误日志
@@ -75,6 +84,7 @@ public class AiModelMonitorListener implements ChatModelListener {
 
         // 4. 打印格式化日志
         log.info("<<< AI请求成功 | 用户: {} | 会话: {} | 模型: {} | 耗时: {}ms | Tokens: [In:{}, Out:{}, Total:{}]", userId, sessionId, modelName, durationMs.toMillis(), tokenUsage != null ? tokenUsage.inputTokenCount() : 0, tokenUsage != null ? tokenUsage.outputTokenCount() : 0, tokenUsage != null ? tokenUsage.totalTokenCount() : 0);
+        endLlmSpan(attributes, "success", tokenUsage, durationMs);
         aiModelMetricsCollector.recordRequest(userId, sessionId, modelName, "success");
         aiModelMetricsCollector.recordResponseTime(userId, sessionId, modelName, durationMs);
 
@@ -107,11 +117,46 @@ public class AiModelMonitorListener implements ChatModelListener {
         String modelName = errorContext.chatRequest().modelName();
         String errorMessage = errorContext.error().getMessage();
         log.error("AI 请求失败 | 耗时: {}ms | 错误原因: {}", durationMs.toMillis(), errorContext.error().getMessage());
+        endLlmSpanOnError(attributes, errorContext.error(), durationMs);
 
         // 记录失败请求
         aiModelMetricsCollector.recordRequest(userId, sessionId, modelName, "error");
         aiModelMetricsCollector.recordError(userId, sessionId, modelName, errorMessage);
         aiModelMetricsCollector.recordResponseTime(userId, sessionId, modelName, durationMs);
+    }
+
+    /** 收尾 llm span：成功（带 token 用量） */
+    private void endLlmSpan(Map<Object, Object> attributes, String status, TokenUsage usage, Duration duration) {
+        Object raw = attributes.get(SPAN_KEY);
+        if (!(raw instanceof Span span)) {
+            return;
+        }
+        span.tag("status", status);
+        if (duration != null) {
+            span.tag("duration_ms", String.valueOf(duration.toMillis()));
+        }
+        if (usage != null) {
+            span.tag("input_tokens", String.valueOf(usage.inputTokenCount()));
+            span.tag("output_tokens", String.valueOf(usage.outputTokenCount()));
+            span.tag("total_tokens", String.valueOf(usage.totalTokenCount()));
+        }
+        span.end();
+    }
+
+    /** 收尾 llm span：失败 */
+    private void endLlmSpanOnError(Map<Object, Object> attributes, Throwable error, Duration duration) {
+        Object raw = attributes.get(SPAN_KEY);
+        if (!(raw instanceof Span span)) {
+            return;
+        }
+        if (error != null) {
+            span.error(error);
+        }
+        span.tag("status", "error");
+        if (duration != null) {
+            span.tag("duration_ms", String.valueOf(duration.toMillis()));
+        }
+        span.end();
     }
 
     /**

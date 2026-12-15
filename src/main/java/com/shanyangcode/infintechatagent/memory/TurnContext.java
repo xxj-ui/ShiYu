@@ -41,6 +41,20 @@ public final class TurnContext {
     private String emotion;
     /** 愤怒标记：系统提示词追加安抚与建单优先级提示 */
     private boolean urgent;
+    /** 轮开始的毫秒时间戳（与 TurnBuffer 的 seq 基准同一时刻），轮末算耗费用 */
+    private final long startedAtMillis;
+    /** 本轮实际执行过的工具调用（名 / 成败 / 耗时），按执行顺序；轮末落库与报指标用 */
+    private final java.util.List<ToolObservation> toolObservations = new java.util.concurrent.CopyOnWriteArrayList<>();
+    /** 本轮链路的父 span（轮开始时的当前 span）；跨线程埋点（工具、模型回调）拿它当父节点 */
+    private io.micrometer.tracing.Span traceParent;
+
+    public void setTraceParent(io.micrometer.tracing.Span traceParent) {
+        this.traceParent = traceParent;
+    }
+
+    /** 一次工具调用的观测记录 */
+    public record ToolObservation(String name, boolean ok, long durationMs) {
+    }
 
     public TurnContext(Long userId, Long sessionId, ClientEnv env, int version, int turnNo, long epochMillis) {
         this.userId = userId;
@@ -48,7 +62,14 @@ public final class TurnContext {
         this.env = env;
         this.version = version;
         this.turnNo = turnNo;
+        this.startedAtMillis = epochMillis;
         this.buffer = new TurnBuffer(userId, sessionId, turnNo, epochMillis);
+    }
+
+    public void recordToolCall(String name, boolean ok, long durationMs) {
+        if (name != null) {
+            toolObservations.add(new ToolObservation(name, ok, Math.max(0, durationMs)));
+        }
     }
 
     public String memoryId() {

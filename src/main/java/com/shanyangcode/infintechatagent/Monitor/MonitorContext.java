@@ -17,6 +17,8 @@ public class MonitorContext implements Serializable {
     private Long sessionId;
     private Long userId;
     private Long startTime;
+    /** 本轮链路的父 span（不序列化）：模型回调线程上挂 llm span 时当父节点用 */
+    private transient io.micrometer.tracing.Span traceParent;
 
     @Serial
     private static final long serialVersionUID = 1L;

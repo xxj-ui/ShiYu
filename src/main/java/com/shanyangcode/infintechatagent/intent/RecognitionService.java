@@ -1,6 +1,9 @@
 package com.shanyangcode.infintechatagent.intent;
 
+import com.shanyangcode.infintechatagent.Monitor.AgentTracing;
 import com.shanyangcode.infintechatagent.Monitor.IntentMetricsCollector;
+import io.micrometer.tracing.Span;
+import io.micrometer.tracing.Tracer;
 import com.shanyangcode.infintechatagent.config.IntentProperties;
 import com.shanyangcode.infintechatagent.intent.model.ClarityResult;
 import com.shanyangcode.infintechatagent.intent.model.Emotion;
@@ -56,14 +59,16 @@ public class RecognitionService {
         long deadlineNanos = System.nanoTime()
                 + properties.getRecognition().getTimeoutMs() * 1_000_000L;
         Set<String> degraded = new LinkedHashSet<>();
+        // 三路分支在别的线程跑：显式拿走当前 span 当父节点，不依赖 ThreadLocal 传播
+        Span parentSpan = AgentTracing.current();
 
         CompletableFuture<IntentResult> intentFuture = CompletableFuture.supplyAsync(
-                () -> timed(RecognitionOutcome.BRANCH_INTENT, () -> client.recognizeIntent(userText)), pool);
+                () -> timed(RecognitionOutcome.BRANCH_INTENT, parentSpan, () -> client.recognizeIntent(userText)), pool);
         CompletableFuture<ClarityResult> clarifyFuture = CompletableFuture.supplyAsync(
-                () -> timed(RecognitionOutcome.BRANCH_CLARIFY, () -> client.clarify(userText)), pool);
+                () -> timed(RecognitionOutcome.BRANCH_CLARIFY, parentSpan, () -> client.clarify(userText)), pool);
         CompletableFuture<Emotion> emotionFuture = properties.getRecognition().isEmotionEnabled()
                 ? CompletableFuture.supplyAsync(
-                () -> timed(RecognitionOutcome.BRANCH_EMOTION, () -> client.emotion(prompt)), pool)
+                () -> timed(RecognitionOutcome.BRANCH_EMOTION, parentSpan, () -> client.emotion(prompt)), pool)
                 : null;
 
         IntentResult intent = await(RecognitionOutcome.BRANCH_INTENT, intentFuture, deadlineNanos, degraded,
@@ -104,14 +109,31 @@ public class RecognitionService {
         }
     }
 
-    private <T> T timed(String branch, Supplier<T> supplier) {
+    private <T> T timed(String branch, Span parentSpan, Supplier<T> supplier) {
         long start = System.nanoTime();
         boolean success = false;
-        try {
+        // 没接 tracer（单测 / tracing 关闭）时不建 span，避免给 2.5s deadline 增加无谓开销
+        if (!AgentTracing.enabled()) {
+            try {
+                T value = supplier.get();
+                success = true;
+                return value;
+            } finally {
+                metrics.recordRecognitionDuration(branch, success, (System.nanoTime() - start) / 1_000_000);
+            }
+        }
+        Span span = AgentTracing.start("recognize." + branch, parentSpan);
+        span.tag("branch", branch);
+        try (Tracer.SpanInScope ignored = AgentTracing.withSpan(span)) {
             T value = supplier.get();
             success = true;
+            span.tag("status", "success");
             return value;
+        } catch (RuntimeException e) {
+            span.error(e).tag("status", "error");
+            throw e;
         } finally {
+            span.end();
             metrics.recordRecognitionDuration(branch, success, (System.nanoTime() - start) / 1_000_000);
         }
     }

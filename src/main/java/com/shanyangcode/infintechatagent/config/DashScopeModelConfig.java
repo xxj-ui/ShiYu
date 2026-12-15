@@ -7,13 +7,16 @@ import dev.langchain4j.model.embedding.onnx.bgesmallzhv15.BgeSmallZhV15Embedding
 import dev.langchain4j.model.openai.OpenAiChatModel;
 import dev.langchain4j.model.openai.OpenAiChatRequestParameters;
 import dev.langchain4j.model.openai.OpenAiStreamingChatModel;
+import com.shanyangcode.infintechatagent.Monitor.AiModelMonitorListener;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Primary;
 
 import java.time.Duration;
+import java.util.List;
 
 @Configuration
 @Slf4j
@@ -31,6 +34,18 @@ public class DashScopeModelConfig {
     @Value("${ai.model.base-url}")
     private String baseUrl;
 
+    /** 模型调用监听器：挂上之后 ai_model_* 指标与 llm.call span 才有数据 */
+    private final ObjectProvider<AiModelMonitorListener> listenerProvider;
+
+    public DashScopeModelConfig(ObjectProvider<AiModelMonitorListener> listenerProvider) {
+        this.listenerProvider = listenerProvider;
+    }
+
+    private List<dev.langchain4j.model.chat.listener.ChatModelListener> listeners() {
+        AiModelMonitorListener listener = listenerProvider.getIfAvailable();
+        return listener == null ? List.of() : List.of(listener);
+    }
+
     @Bean
     @Primary
     public ChatModel chatModel() {
@@ -41,6 +56,7 @@ public class DashScopeModelConfig {
                 .baseUrl(baseUrl)
                 .timeout(Duration.ofSeconds(60))
                 .maxRetries(1)
+                .listeners(listeners())
                 .build();
     }
 
@@ -60,16 +76,20 @@ public class DashScopeModelConfig {
                 .defaultRequestParameters(OpenAiChatRequestParameters.builder()
                         .reasoningEffort("none")
                         .build())
+                .listeners(listeners())
                 .build();
     }
 
     /**
      * 意图识别专用模型：温度 0 求稳定，输出上限小（三路各一个 JSON），不重试
      * （重试会把 2.5s 的 deadline 吃光）；HTTP 超时对齐 intent.recognition.timeout-ms。
+     *
+     * <p>reasoning_effort=none 必须带上：deepseek-flash 默认思考模式，思考 token 会吃光 max_tokens，
+     * 实测 128 上限时响应被截断（finish=length、无正文），澄清路直接判非法降级；关掉后 0.45s、30 token 完成。
      */
     @Bean("intentRecognitionChatModel")
     public ChatModel intentRecognitionChatModel(
-            @Value("${intent.recognition.max-tokens:128}") int maxTokens,
+            @Value("${intent.recognition.max-tokens:256}") int maxTokens,
             @Value("${intent.recognition.timeout-ms:2500}") long timeoutMs) {
         log.info("✅ 意图识别模型: provider={}, model={}, maxTokens={}, timeoutMs={}",
                 provider, modelName, maxTokens, timeoutMs);
@@ -81,6 +101,9 @@ public class DashScopeModelConfig {
                 .maxTokens(maxTokens)
                 .timeout(Duration.ofMillis(Math.max(timeoutMs, 1000L)))
                 .maxRetries(0)
+                .defaultRequestParameters(OpenAiChatRequestParameters.builder()
+                        .reasoningEffort("none")
+                        .build())
                 .build();
     }
 

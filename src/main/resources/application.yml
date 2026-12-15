@@ -53,6 +53,9 @@ server:
     context-path: /api
 
 logging:
+  # 日志行带上 traceId / spanId，方便和 Tempo 里的 trace 对照
+  pattern:
+    level: "%5p [${spring.application.name:},%X{traceId:-},%X{spanId:-}]"
   level:
     root: INFO
     com.shanyangcode.infintechatagent: INFO
@@ -113,6 +116,15 @@ management:
   endpoint:
     health:
       show-details: always
+  # 链路追踪：span 经 OTLP/HTTP 推给本机 docker 里的 Tempo（4318），Grafana → Tempo 看瀑布图
+  tracing:
+    sampling:
+      probability: 1.0
+  otlp:
+    tracing:
+      export:
+        enabled: true
+      endpoint: http://localhost:4318/v1/traces
 
 # 短期记忆配置（openspec: add-short-term-memory）
 chat:
@@ -180,4 +192,4 @@ intent:
     timeout-ms: 2500            # 三路共享 deadline（毫秒）
     pool-size: 6                # 并发线程池
     emotion-enabled: true       # 情绪识别开关（关掉只跑意图 + 澄清两路）
-    max-tokens: 128             # 每路模型输出上限
+    max-tokens: 256             # 每路模型输出上限（已关思考模式；太紧跟思考 token 一样会被截断）

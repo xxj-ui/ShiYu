@@ -1,5 +1,6 @@
 package com.shanyangcode.infintechatagent.intent;
 
+import com.shanyangcode.infintechatagent.Monitor.AgentTracing;
 import com.shanyangcode.infintechatagent.Monitor.IntentMetricsCollector;
 import com.shanyangcode.infintechatagent.config.IntentProperties;
 import com.shanyangcode.infintechatagent.intent.model.ClarityResult;
@@ -64,26 +65,31 @@ public class IntentGate {
      * （0 次模型调用）；未命中返回 empty，继续 {@link #prepare}。
      */
     public Optional<String> directAnswer(TurnContext ctx, String prompt) {
-        try {
-            if (!properties.isEnabled() || !properties.getFaq().isEnabled()) {
+        return AgentTracing.traced("intent.faq", ctx.getTraceParent(), span -> {
+            try {
+                if (!properties.isEnabled() || !properties.getFaq().isEnabled()) {
+                    span.tag("enabled", "false").tag("hit", "false");
+                    return Optional.empty();
+                }
+                Optional<FaqService.FaqEntry> hit = faqService.find(prompt);
+                span.tag("hit", String.valueOf(hit.isPresent()));
+                if (hit.isEmpty()) {
+                    return Optional.empty();
+                }
+                FaqService.FaqEntry entry = hit.get();
+                ctx.setRoute("faq");
+                ctx.setActiveSkills(Set.of());
+                ctx.setToolFallback(false);
+                metrics.recordRoute("faq");
+                metrics.recordFaqHit(entry.id());
+                span.tag("faq_id", entry.id());
+                log.info("[IntentGate] route=faq id={}", entry.id());
+                return Optional.of(entry.answer());
+            } catch (Exception e) {
+                log.warn("[IntentGate] FAQ 查询异常，继续走识别: {}", e.toString());
                 return Optional.empty();
             }
-            Optional<FaqService.FaqEntry> hit = faqService.find(prompt);
-            if (hit.isEmpty()) {
-                return Optional.empty();
-            }
-            FaqService.FaqEntry entry = hit.get();
-            ctx.setRoute("faq");
-            ctx.setActiveSkills(Set.of());
-            ctx.setToolFallback(false);
-            metrics.recordRoute("faq");
-            metrics.recordFaqHit(entry.id());
-            log.info("[IntentGate] route=faq id={}", entry.id());
-            return Optional.of(entry.answer());
-        } catch (Exception e) {
-            log.warn("[IntentGate] FAQ 查询异常，继续走识别: {}", e.toString());
-            return Optional.empty();
-        }
+        });
     }
 
     /**
@@ -107,18 +113,31 @@ public class IntentGate {
      * 不激活 skill、不调主模型）；empty = 继续走主调用（此时 ctx 上已写好 activeSkills / urgent）
      */
     public Optional<String> prepare(TurnContext ctx, String prompt) {
-        try {
-            if (!properties.isEnabled() || !properties.getRecognition().isEnabled()) {
-                fallback(ctx, "disabled");
+        return AgentTracing.traced("intent.recognition", ctx.getTraceParent(), span -> {
+            try {
+                if (!properties.isEnabled() || !properties.getRecognition().isEnabled()) {
+                    fallback(ctx, "disabled");
+                    span.tag("degraded", "disabled");
+                    return Optional.empty();
+                }
+                RecognitionOutcome outcome = recognitionService.recognize(prompt, recentContext(ctx));
+                Optional<String> clarify = decide(ctx, outcome);
+                span.tag("intent", String.valueOf(ctx.getIntent()))
+                        .tag("emotion", String.valueOf(ctx.getEmotion()))
+                        .tag("route", String.valueOf(ctx.getRoute()))
+                        .tag("skills", String.join(",", ctx.getActiveSkills()))
+                        .tag("degraded", String.join(",", outcome.degraded()));
+                if (clarify.isPresent()) {
+                    span.event("clarify.shortcircuit");
+                    span.tag("clarify_question_len", String.valueOf(clarify.get().length()));
+                }
+                return clarify;
+            } catch (Exception e) {
+                log.warn("[IntentGate] 前置识别异常，按现状继续: {}", e.toString());
+                fallback(ctx, "error");
                 return Optional.empty();
             }
-            RecognitionOutcome outcome = recognitionService.recognize(prompt, recentContext(ctx));
-            return decide(ctx, outcome);
-        } catch (Exception e) {
-            log.warn("[IntentGate] 前置识别异常，按现状继续: {}", e.toString());
-            fallback(ctx, "error");
-            return Optional.empty();
-        }
+        });
     }
 
     /**

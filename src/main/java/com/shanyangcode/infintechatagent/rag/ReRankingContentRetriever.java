@@ -1,6 +1,8 @@
 package com.shanyangcode.infintechatagent.rag;
 
+import com.shanyangcode.infintechatagent.Monitor.AgentTracing;
 import com.shanyangcode.infintechatagent.Monitor.MonitorContext;
+import io.micrometer.tracing.Span;
 import com.shanyangcode.infintechatagent.Monitor.MonitorContextHolder;
 import com.shanyangcode.infintechatagent.Monitor.ObservabilityLogger;
 import com.shanyangcode.infintechatagent.Monitor.RagMetricsCollector;
@@ -58,13 +60,18 @@ public class ReRankingContentRetriever implements ContentRetriever {
         }
 
         List<Content> candidates;
+        Span searchSpan = AgentTracing.start("rag.vector_search");
         try {
             candidates = baseRetriever.retrieve(query);
+            searchSpan.tag("candidates", String.valueOf(candidates == null ? 0 : candidates.size()));
         } catch (Exception e) {
+            searchSpan.error(e);
             log.error("⚠️ [RAG降级] 向量检索失败（embedding可能不可用），降级为无知识库模式", e);
             if (ragMetricsCollector != null) ragMetricsCollector.recordMiss(userId, sessionId);
             recordMetrics(startTime, userId, sessionId, 0);
             return List.of();
+        } finally {
+            searchSpan.end();
         }
 
         if (candidates == null || candidates.isEmpty()) {
@@ -91,7 +98,17 @@ public class ReRankingContentRetriever implements ContentRetriever {
                     .map(TextSegment::text)
                     .collect(Collectors.toList());
 
-            List<Integer> rerankIndices = rerankClient.rerank(query.text(), documents, finalTopN);
+            Span rerankSpan = AgentTracing.start("rag.rerank");
+            List<Integer> rerankIndices;
+            try {
+                rerankIndices = rerankClient.rerank(query.text(), documents, finalTopN);
+                rerankSpan.tag("degraded", String.valueOf(rerankIndices == null || rerankIndices.isEmpty()));
+            } catch (RuntimeException ex) {
+                rerankSpan.error(ex).tag("degraded", "true");
+                throw ex;
+            } finally {
+                rerankSpan.end();
+            }
 
             if (rerankIndices == null || rerankIndices.isEmpty()) {
                 log.warn("⚠️ [降级处理] Rerank失败，使用原始向量检索Top{}", finalTopN);

@@ -61,7 +61,8 @@ public class AiChatController {
                 httpRequest.getHeader("User-Agent"), httpRequest.getHeader("Accept-Language"));
         TurnContextHolder.set(ctx);
         MonitorContextHolder.setContext(MonitorContext.builder()
-                .userId(chatRequest.getUserId()).sessionId(chatRequest.getSessionId()).build());
+                .userId(chatRequest.getUserId()).sessionId(chatRequest.getSessionId())
+                .traceParent(ctx.getTraceParent()).build());
         boolean ok = false;
         try {
             String prompt = chatRequest.getPrompt();
@@ -115,6 +116,7 @@ public class AiChatController {
         Flux<String> flux = Flux.defer(() -> {
             TurnContext ctx = chatTurnService.begin(chatRequest, userAgent, acceptLanguage);
             TurnContextHolder.set(ctx);
+            context.setTraceParent(ctx.getTraceParent());
             MonitorContextHolder.setContext(context);
             String prompt = chatRequest.getPrompt();
             Flux<String> body;
@@ -161,6 +163,7 @@ public class AiChatController {
         MonitorContextHolder.setContext(MonitorContext.builder()
                 .userId(chatRequest.getUserId())
                 .sessionId(chatRequest.getSessionId())
+                .traceParent(ctx.getTraceParent())
                 .build());
         boolean ok = false;
         try {
@@ -190,5 +193,6 @@ public class AiChatController {
     /** 失败/取消：不写 ai 行、不推进版本。提问行留在库里，组装窗口时会被"没有回答的轮"规则排除 */
     private void abandonTurn(TurnContext ctx, String reason) {
         log.warn("轮未完成，跳过落库 session={} turn={} 原因={}", ctx.getSessionId(), ctx.getTurnNo(), reason);
+        chatTurnService.recordAbandoned(ctx, reason);
     }
 }

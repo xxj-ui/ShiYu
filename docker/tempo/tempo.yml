@@ -1,0 +1,25 @@
+# Tempo：只做本机 trace 的接收与存储，给 Grafana 做瀑布图用。
+# 应用（宿主机 mvn 跑）直推 OTLP/HTTP 到 localhost:4318；Grafana 在 compose 网络里按 http://tempo:3200 查。
+server:
+  http_listen_port: 3200
+  grpc_listen_port: 9095
+
+distributor:
+  receivers:
+    otlp:
+      protocols:
+        grpc:
+          endpoint: 0.0.0.0:4317
+        http:
+          endpoint: 0.0.0.0:4318
+
+storage:
+  trace:
+    backend: local
+    wal:
+      path: /var/tempo/wal
+    local:
+      path: /var/tempo/traces
+
+usage_report:
+  reporting_enabled: false
