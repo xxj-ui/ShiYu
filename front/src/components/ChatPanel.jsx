@@ -25,6 +25,10 @@ const SUGGESTIONS = [
  *   - 用户主动上翻 → 立刻脱钩，保持当前位置，右下出现「↓ 最新」按钮
  *   - 回到接近底部 / 点按钮 / 新消息 / 切会话 / 清空 → 重新吸底
  * 写 scrollTop 走 requestAnimationFrame 合并，同一帧最多滚一次。
+ *
+ * 发送后定位到刚发出的那条用户消息（而不是一律滚到底）：长会话里用户可能正翻在
+ * 上面读历史，发完必须能看到自己问了什么；该消息顶端对齐视口，回答在其下方展开。
+ * 若定位后距底部已在阈值内，handleScroll 会把 stick 重新置 true，流式继续跟随。
  */
 export default function ChatPanel({
   session,
@@ -40,12 +44,15 @@ export default function ChatPanel({
   const chatRef = useRef(null);
   const stickRef = useRef(true);
   const rafRef = useRef(0);
+  const pendingScrollRef = useRef(null);
+  const prevRef = useRef({ sessionId: null, userCount: 0 });
   const menuWrapRef = useRef(null);
   const [showJump, setShowJump] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
 
   const messages = session?.messages ?? [];
   const sessionId = session?.sessionId ?? null;
+  const userCount = messages.reduce((n, m) => n + (m.role === 'user' ? 1 : 0), 0);
   const lastAiIndex = (() => {
     for (let i = messages.length - 1; i >= 0; i -= 1) {
       if (messages[i].role === 'ai') return i;
@@ -53,15 +60,42 @@ export default function ChatPanel({
     return -1;
   })();
 
-  /** 合并同一帧内的多次请求；滚到哪以执行时的真实高度为准 */
-  const scrollToBottom = useCallback(() => {
+  /**
+   * 合并同一帧内的多次请求；滚到哪以执行时的真实高度为准。
+   * 只保留最后一个任务：同一帧里先 schedule 到底、再 schedule 到用户消息时以后者为准。
+   */
+  const scheduleScroll = useCallback((job) => {
+    pendingScrollRef.current = job;
     if (rafRef.current) return;
     rafRef.current = requestAnimationFrame(() => {
       rafRef.current = 0;
-      const el = chatRef.current;
-      if (el) el.scrollTop = el.scrollHeight;
+      const run = pendingScrollRef.current;
+      pendingScrollRef.current = null;
+      if (run) run(chatRef.current);
     });
   }, []);
+
+  /** 滚到底（最新一条） */
+  const scrollToBottom = useCallback(() => {
+    scheduleScroll((el) => {
+      if (el) el.scrollTop = el.scrollHeight;
+    });
+  }, [scheduleScroll]);
+
+  /** 滚到用户刚发出的那条消息：顶端对齐视口（留 12px 呼吸），已可见则不动 */
+  const scrollToLastUser = useCallback(() => {
+    scheduleScroll((el) => {
+      if (!el) return;
+      const rows = el.querySelectorAll('.msg.user');
+      const last = rows[rows.length - 1];
+      if (!last) {
+        el.scrollTop = el.scrollHeight;
+        return;
+      }
+      const delta = last.getBoundingClientRect().top - el.getBoundingClientRect().top - 12;
+      if (delta > 0) el.scrollTop += delta;
+    });
+  }, [scheduleScroll]);
 
   /** 只在状态真的翻转时 setState，避免滚动过程中高频重渲染 */
   const markStick = useCallback((stick) => {
@@ -95,11 +129,18 @@ export default function ChatPanel({
     if (el) el.scrollTop = el.scrollHeight;
   }, [markStick]);
 
-  // 切会话 / 新消息 / 清空：强制回到底部
+  // 切会话 / 清空 → 回到底部；用户新发了一条 → 跳到刚发出的那条用户消息
   useEffect(() => {
+    const prev = prevRef.current;
+    prevRef.current = { sessionId, userCount };
+    const sentNewMessage = prev.sessionId === sessionId && userCount > prev.userCount;
+    if (sentNewMessage) {
+      scrollToLastUser();
+      return;
+    }
     markStick(true);
     scrollToBottom();
-  }, [sessionId, messages.length, markStick, scrollToBottom]);
+  }, [sessionId, messages.length, userCount, markStick, scrollToBottom, scrollToLastUser]);
 
   // 流式增量与收尾：只有用户还贴底才跟随
   useEffect(() => {
@@ -132,6 +173,10 @@ export default function ChatPanel({
   useEffect(
     () => () => {
       if (rafRef.current) cancelAnimationFrame(rafRef.current);
+      // 必须复位：StrictMode 下开发模式会 mount→unmount→mount，只取消不复位的话
+      // rafRef 永远是旧 id，之后每次 scheduleScroll 都在第一行提前 return，自动滚动永久失效
+      rafRef.current = 0;
+      pendingScrollRef.current = null;
     },
     []
   );
