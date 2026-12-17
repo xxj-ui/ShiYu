@@ -12,13 +12,16 @@ receivers:
       grpc:
         endpoint: 0.0.0.0:4317
 
-# 过滤噪声：Prometheus 每 15s 抓一次 /actuator/prometheus，不该在 Langfuse/Tempo 里产生 trace
+# 过滤噪声：
+#   1) Prometheus 每 15s 抓一次 /actuator/prometheus
+#   2) Spring 给 @Scheduled 自动生成的 "task <类>.<方法>" 心跳 span（session-summary 每分钟一次）
 processors:
   filter/noise:
     error_mode: ignore
     traces:
       span:
         - 'name == "http get /actuator/prometheus"'
+        - 'IsMatch(name, "^task ")'
 
 exporters:
   otlp_grpc/tempo:
