@@ -2,17 +2,27 @@ package com.shanyangcode.infintechatagent.Monitor;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
+import dev.langchain4j.data.message.AiMessage;
+import dev.langchain4j.data.message.ChatMessage;
+import dev.langchain4j.data.message.ChatMessageType;
+import dev.langchain4j.data.message.SystemMessage;
+import dev.langchain4j.data.message.ToolExecutionResultMessage;
+import dev.langchain4j.data.message.UserMessage;
 import dev.langchain4j.model.chat.listener.ChatModelErrorContext;
 import dev.langchain4j.model.chat.listener.ChatModelListener;
 import dev.langchain4j.model.chat.listener.ChatModelRequestContext;
 import dev.langchain4j.model.chat.listener.ChatModelResponseContext;
-import com.shanyangcode.infintechatagent.Monitor.AgentTracing;
 import dev.langchain4j.model.output.TokenUsage;
 import io.micrometer.tracing.Span;
 import jakarta.annotation.Resource;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
 
@@ -32,6 +42,17 @@ public class AiModelMonitorListener implements ChatModelListener {
     @Resource
     private AiModelMetricsCollector aiModelMetricsCollector;
 
+    /** 是否把 prompt / 回答正文写进 span（Langfuse 展示用；云端会出网，可用 langfuse.capture-content 关掉） */
+    @Value("${langfuse.capture-content:true}")
+    private boolean captureContent;
+
+    /** 单条正文属性的最大字符数，超出截断并标记 */
+    @Value("${langfuse.max-content-chars:8192}")
+    private int maxContentChars;
+
+    @Resource
+    private ObjectMapper objectMapper;
+
 
     @Override
     public void onRequest(ChatModelRequestContext requestContext) {
@@ -43,6 +64,9 @@ public class AiModelMonitorListener implements ChatModelListener {
                 ? context.getTraceParent() : AgentTracing.current();
         Span llmSpan = AgentTracing.start("llm.call", parent);
         llmSpan.tag("model", String.valueOf(modelNameForSpan));
+        // Langfuse 按 OpenTelemetry GenAI 约定把带 gen_ai.* 属性的 span 识别成 Generation（input/output、token、成本）
+        llmSpan.tag("gen_ai.request.model", String.valueOf(modelNameForSpan))
+                .tag("gen_ai.operation.name", "chat");
         requestContext.attributes().put(SPAN_KEY, llmSpan);
 
         if (context == null) {
@@ -52,7 +76,14 @@ public class AiModelMonitorListener implements ChatModelListener {
         }
         String userId = context.getUserId() != null ? context.getUserId().toString() : "unknown";
         String sessionId = context.getSessionId() != null ? context.getSessionId().toString() : "unknown";
+        AgentTracing.tagIdentity(llmSpan, context.getSessionId(), context.getUserId());
         requestContext.attributes().put(MONITOR_CONTEXT_KEY, context);
+        if (captureContent) {
+            String prompt = serializeMessages(requestContext.chatRequest().messages());
+            if (prompt != null) {
+                llmSpan.tag("gen_ai.prompt", prompt);
+            }
+        }
         // 获取模型名称
         String modelName = requestContext.chatRequest().modelName();
 
@@ -68,23 +99,24 @@ public class AiModelMonitorListener implements ChatModelListener {
         Map<Object, Object> attributes = responseContext.attributes();
         // 1. 从监控上下文中获取信息
         MonitorContext context = (MonitorContext) attributes.get(MONITOR_CONTEXT_KEY);
+        // 2. 计算耗时
+        Duration durationMs = calculateDuration(attributes);
+        // 3. 获取 Token 使用情况
+        TokenUsage tokenUsage = responseContext.chatResponse().metadata().tokenUsage();
+        String completion = captureContent ? truncate(extractText(responseContext)) : null;
 
         if (context == null) {
+            endLlmSpan(attributes, "success", tokenUsage, durationMs, completion);
             log.warn("监控上下文丢失，无法记录响应指标 - Model: {}", responseContext.chatResponse().modelName());
             return;
         }
-        
+
         String userId = context.getUserId().toString();
         String sessionId = context.getSessionId().toString();
-        // 2. 计算耗时
-        Duration durationMs = calculateDuration(attributes);
-
-        // 3. 获取 Token 使用情况
-        TokenUsage tokenUsage = responseContext.chatResponse().metadata().tokenUsage();
 
         // 4. 打印格式化日志
         log.info("<<< AI请求成功 | 用户: {} | 会话: {} | 模型: {} | 耗时: {}ms | Tokens: [In:{}, Out:{}, Total:{}]", userId, sessionId, modelName, durationMs.toMillis(), tokenUsage != null ? tokenUsage.inputTokenCount() : 0, tokenUsage != null ? tokenUsage.outputTokenCount() : 0, tokenUsage != null ? tokenUsage.totalTokenCount() : 0);
-        endLlmSpan(attributes, "success", tokenUsage, durationMs);
+        endLlmSpan(attributes, "success", tokenUsage, durationMs, completion);
         aiModelMetricsCollector.recordRequest(userId, sessionId, modelName, "success");
         aiModelMetricsCollector.recordResponseTime(userId, sessionId, modelName, durationMs);
 
@@ -111,7 +143,7 @@ public class AiModelMonitorListener implements ChatModelListener {
             log.warn("监控上下文丢失，无法记录错误指标 - Error: {}", errorContext.error().getMessage());
             return;
         }
-        
+
         String userId = context.getUserId().toString();
         String sessionId = context.getSessionId().toString();
         String modelName = errorContext.chatRequest().modelName();
@@ -125,8 +157,8 @@ public class AiModelMonitorListener implements ChatModelListener {
         aiModelMetricsCollector.recordResponseTime(userId, sessionId, modelName, durationMs);
     }
 
-    /** 收尾 llm span：成功（带 token 用量） */
-    private void endLlmSpan(Map<Object, Object> attributes, String status, TokenUsage usage, Duration duration) {
+    /** 收尾 llm span：成功（带 token 用量与回答正文） */
+    private void endLlmSpan(Map<Object, Object> attributes, String status, TokenUsage usage, Duration duration, String completion) {
         Object raw = attributes.get(SPAN_KEY);
         if (!(raw instanceof Span span)) {
             return;
@@ -139,6 +171,11 @@ public class AiModelMonitorListener implements ChatModelListener {
             span.tag("input_tokens", String.valueOf(usage.inputTokenCount()));
             span.tag("output_tokens", String.valueOf(usage.outputTokenCount()));
             span.tag("total_tokens", String.valueOf(usage.totalTokenCount()));
+            span.tag("gen_ai.usage.input_tokens", String.valueOf(usage.inputTokenCount()));
+            span.tag("gen_ai.usage.output_tokens", String.valueOf(usage.outputTokenCount()));
+        }
+        if (completion != null) {
+            span.tag("gen_ai.completion", completion);
         }
         span.end();
     }
@@ -168,5 +205,74 @@ public class AiModelMonitorListener implements ChatModelListener {
             return Duration.between(startTime, Instant.now());
         }
         return Duration.ZERO;
+    }
+
+    /** 请求消息 → Langfuse 可解析的 prompt JSON（只取角色与文本） */
+    private String serializeMessages(List<ChatMessage> messages) {
+        if (messages == null || messages.isEmpty()) {
+            return null;
+        }
+        List<Map<String, String>> items = new ArrayList<>(messages.size());
+        for (ChatMessage message : messages) {
+            Map<String, String> item = new LinkedHashMap<>();
+            item.put("role", roleOf(message));
+            String text = textOf(message);
+            item.put("content", text == null ? "" : text);
+            items.add(item);
+        }
+        try {
+            return truncate(objectMapper == null ? items.toString() : objectMapper.writeValueAsString(items));
+        } catch (Exception e) {
+            return truncate(items.toString());
+        }
+    }
+
+    /** 按消息子类取文本（ChatMessage 接口本身只有 type()） */
+    private static String textOf(ChatMessage message) {
+        if (message instanceof SystemMessage system) {
+            return system.text();
+        }
+        if (message instanceof UserMessage user) {
+            return user.hasSingleText() ? user.singleText() : user.contents().toString();
+        }
+        if (message instanceof AiMessage ai) {
+            return ai.text();
+        }
+        if (message instanceof ToolExecutionResultMessage tool) {
+            return tool.text();
+        }
+        return message.toString();
+    }
+
+    private static String roleOf(ChatMessage message) {
+        ChatMessageType type = message.type();
+        if (type == null) {
+            return "user";
+        }
+        return switch (type) {
+            case AI -> "assistant";
+            case SYSTEM -> "system";
+            case USER -> "user";
+            case TOOL_EXECUTION_RESULT -> "tool";
+            default -> type.name().toLowerCase();
+        };
+    }
+
+    private static String extractText(ChatModelResponseContext responseContext) {
+        try {
+            AiMessage aiMessage = responseContext.chatResponse().aiMessage();
+            return aiMessage == null ? null : aiMessage.text();
+        } catch (RuntimeException e) {
+            return null;
+        }
+    }
+
+    /** 正文单条截断：避免把整个系统提示词/长回答塞进 span 属性 */
+    private String truncate(String s) {
+        int max = maxContentChars > 0 ? maxContentChars : 8192;
+        if (s == null || s.length() <= max) {
+            return s;
+        }
+        return s.substring(0, max) + "…[truncated]";
     }
 }

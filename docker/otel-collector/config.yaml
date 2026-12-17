@@ -1,0 +1,40 @@
+# OTel Collector：接收应用（宿主机 mvn 跑）推来的 OTLP/HTTP（localhost:4318），双发：
+#   1) Tempo（compose 网络内 tempo:4317）— Grafana 看瀑布图
+#   2) Langfuse 云端（OTLP/HTTP）— LLM 专用视图（prompt/回答、token、成本、会话）
+# Langfuse 认证用 Bearer 密钥 + langfuse-project-id 头（值来自项目根 .env，compose 注进容器环境变量）。
+# 组件名用新版别名 otlp_grpc / otlp_http（collector v0.167 起 otlp / otlphttp 已标弃用）；
+# 不挂 batch 处理器：应用侧导出器自己已按批发送，collector 原样转发。
+receivers:
+  otlp:
+    protocols:
+      http:
+        endpoint: 0.0.0.0:4318
+      grpc:
+        endpoint: 0.0.0.0:4317
+
+# 过滤噪声：Prometheus 每 15s 抓一次 /actuator/prometheus，不该在 Langfuse/Tempo 里产生 trace
+processors:
+  filter/noise:
+    error_mode: ignore
+    traces:
+      span:
+        - 'name == "http get /actuator/prometheus"'
+
+exporters:
+  otlp_grpc/tempo:
+    endpoint: tempo:4317
+    tls:
+      insecure: true
+  otlp_http/langfuse:
+    endpoint: ${env:LANGFUSE_HOST}/api/public/otel
+    headers:
+      Authorization: "Bearer ${env:LANGFUSE_SECRET_KEY}"
+      langfuse-project-id: ${env:LANGFUSE_PROJECT_ID}
+      x-langfuse-ingestion-version: "4"
+
+service:
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [filter/noise]
+      exporters: [otlp_grpc/tempo, otlp_http/langfuse]

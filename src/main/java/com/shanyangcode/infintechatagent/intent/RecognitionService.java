@@ -55,6 +55,14 @@ public class RecognitionService {
      * @param context 最近对话文本（可为空）；只给意图与澄清两路，情绪只看当前消息
      */
     public RecognitionOutcome recognize(String prompt, String context) {
+        return recognize(prompt, context, null, null);
+    }
+
+    /**
+     * @param sessionId 会话 id（只用于给分支 span 打 Langfuse 会话属性，可空）
+     * @param userId    用户 id（同上，可空）
+     */
+    public RecognitionOutcome recognize(String prompt, String context, Long sessionId, Long userId) {
         String userText = withContext(prompt, context);
         long deadlineNanos = System.nanoTime()
                 + properties.getRecognition().getTimeoutMs() * 1_000_000L;
@@ -63,12 +71,12 @@ public class RecognitionService {
         Span parentSpan = AgentTracing.current();
 
         CompletableFuture<IntentResult> intentFuture = CompletableFuture.supplyAsync(
-                () -> timed(RecognitionOutcome.BRANCH_INTENT, parentSpan, () -> client.recognizeIntent(userText)), pool);
+                () -> timed(RecognitionOutcome.BRANCH_INTENT, parentSpan, sessionId, userId, () -> client.recognizeIntent(userText)), pool);
         CompletableFuture<ClarityResult> clarifyFuture = CompletableFuture.supplyAsync(
-                () -> timed(RecognitionOutcome.BRANCH_CLARIFY, parentSpan, () -> client.clarify(userText)), pool);
+                () -> timed(RecognitionOutcome.BRANCH_CLARIFY, parentSpan, sessionId, userId, () -> client.clarify(userText)), pool);
         CompletableFuture<Emotion> emotionFuture = properties.getRecognition().isEmotionEnabled()
                 ? CompletableFuture.supplyAsync(
-                () -> timed(RecognitionOutcome.BRANCH_EMOTION, parentSpan, () -> client.emotion(prompt)), pool)
+                () -> timed(RecognitionOutcome.BRANCH_EMOTION, parentSpan, sessionId, userId, () -> client.emotion(prompt)), pool)
                 : null;
 
         IntentResult intent = await(RecognitionOutcome.BRANCH_INTENT, intentFuture, deadlineNanos, degraded,
@@ -109,7 +117,7 @@ public class RecognitionService {
         }
     }
 
-    private <T> T timed(String branch, Span parentSpan, Supplier<T> supplier) {
+    private <T> T timed(String branch, Span parentSpan, Long sessionId, Long userId, Supplier<T> supplier) {
         long start = System.nanoTime();
         boolean success = false;
         // 没接 tracer（单测 / tracing 关闭）时不建 span，避免给 2.5s deadline 增加无谓开销
@@ -122,7 +130,7 @@ public class RecognitionService {
                 metrics.recordRecognitionDuration(branch, success, (System.nanoTime() - start) / 1_000_000);
             }
         }
-        Span span = AgentTracing.start("recognize." + branch, parentSpan);
+        Span span = AgentTracing.start("recognize." + branch, parentSpan, sessionId, userId);
         span.tag("branch", branch);
         try (Tracer.SpanInScope ignored = AgentTracing.withSpan(span)) {
             T value = supplier.get();

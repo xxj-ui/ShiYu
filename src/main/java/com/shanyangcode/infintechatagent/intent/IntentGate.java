@@ -66,6 +66,7 @@ public class IntentGate {
      */
     public Optional<String> directAnswer(TurnContext ctx, String prompt) {
         return AgentTracing.traced("intent.faq", ctx.getTraceParent(), span -> {
+            AgentTracing.tagIdentity(span, ctx.getSessionId(), ctx.getUserId());
             try {
                 if (!properties.isEnabled() || !properties.getFaq().isEnabled()) {
                     span.tag("enabled", "false").tag("hit", "false");
@@ -114,13 +115,15 @@ public class IntentGate {
      */
     public Optional<String> prepare(TurnContext ctx, String prompt) {
         return AgentTracing.traced("intent.recognition", ctx.getTraceParent(), span -> {
+            AgentTracing.tagIdentity(span, ctx.getSessionId(), ctx.getUserId());
             try {
                 if (!properties.isEnabled() || !properties.getRecognition().isEnabled()) {
                     fallback(ctx, "disabled");
                     span.tag("degraded", "disabled");
                     return Optional.empty();
                 }
-                RecognitionOutcome outcome = recognitionService.recognize(prompt, recentContext(ctx));
+                RecognitionOutcome outcome = recognitionService.recognize(prompt, recentContext(ctx),
+                        ctx.getSessionId(), ctx.getUserId());
                 Optional<String> clarify = decide(ctx, outcome);
                 span.tag("intent", String.valueOf(ctx.getIntent()))
                         .tag("emotion", String.valueOf(ctx.getEmotion()))

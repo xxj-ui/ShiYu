@@ -48,6 +48,9 @@ public class InstrumentedToolProvider implements ToolProvider {
             long start = System.nanoTime();
             boolean success = false;
             TurnContext ctx = memoryId == null ? null : TurnContextHolder.get(String.valueOf(memoryId));
+            if (ctx != null) {
+                AgentTracing.setIdentity(ctx.getSessionId(), ctx.getUserId());
+            }
             Span parent = ctx != null && ctx.getTraceParent() != null ? ctx.getTraceParent() : AgentTracing.current();
             Span span = AgentTracing.start("tool." + toolName, parent);
             span.tag("tool", toolName).tag("remote", "mcp");
@@ -63,6 +66,7 @@ public class InstrumentedToolProvider implements ToolProvider {
                 long elapsedMs = (System.nanoTime() - start) / 1_000_000;
                 span.tag("duration_ms", String.valueOf(elapsedMs));
                 span.end();
+                AgentTracing.clearIdentity();
                 if (ctx != null) {
                     ctx.recordToolCall(toolName, success, elapsedMs);
                 }

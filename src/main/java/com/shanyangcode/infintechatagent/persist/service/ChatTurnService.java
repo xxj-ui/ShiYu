@@ -69,6 +69,9 @@ public class ChatTurnService {
                     start.getVersion(), start.getTurnNo(), System.currentTimeMillis());
             // 本轮后续的模型 / 工具 / 收尾 span 都挂到外层 span（HTTP 入口）上，跨线程也能接回同一棵 trace
             context.setTraceParent(outer != null ? outer : span);
+            // Langfuse 要按会话/用户过滤：根 span 与本轮所有 span 都带这两个属性
+            AgentTracing.tagIdentity(outer, sessionId, userId);
+            AgentTracing.tagIdentity(span, sessionId, userId);
             span.tag("turn_no", String.valueOf(start.getTurnNo()))
                     .tag("version", String.valueOf(start.getVersion()));
             log.info("turn begin session={} turn={} version={} tz={} lang={} client={}",
@@ -116,6 +119,7 @@ public class ChatTurnService {
 
     /** 轮收尾 span 的公共标签：路由 / 意图 / 情绪 / 技能 / 工具清单 */
     private static void tagTurn(Span span, TurnContext context, String status) {
+        AgentTracing.tagIdentity(span, context.getSessionId(), context.getUserId());
         span.tag("status", status)
                 .tag("route", String.valueOf(context.getRoute()))
                 .tag("intent", String.valueOf(context.getIntent()))
@@ -169,6 +173,7 @@ public class ChatTurnService {
     /** 快照内容 = 已完成轮的窗口 + 本轮可回放消息，再按参数裁剪一次 */
     private void writeSnapshot(TurnContext context) {
         AgentTracing.tracedRun("memory.snapshot.put", context.getTraceParent(), span -> {
+            AgentTracing.tagIdentity(span, context.getSessionId(), context.getUserId());
             span.tag("version", String.valueOf(context.getVersion()));
             writeSnapshotInner(context);
         });

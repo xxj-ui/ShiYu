@@ -116,7 +116,7 @@ management:
   endpoint:
     health:
       show-details: always
-  # 链路追踪：span 经 OTLP/HTTP 推给本机 docker 里的 Tempo（4318），Grafana → Tempo 看瀑布图
+  # 链路追踪：span 推给宿主机 4318 的 OTel Collector，由它双发 Tempo（Grafana 看瀑布图）与 Langfuse 云端
   tracing:
     sampling:
       probability: 1.0
@@ -125,6 +125,12 @@ management:
       export:
         enabled: true
       endpoint: http://localhost:4318/v1/traces
+
+# Langfuse（经 OTel Collector 双发，key 只在 Collector 的环境变量里）：
+# 是否把 prompt / 回答正文写进 span 属性；单条正文超长截断到 max-content-chars
+langfuse:
+  capture-content: ${LANGFUSE_CAPTURE_CONTENT:true}
+  max-content-chars: 8192
 
 # 短期记忆配置（openspec: add-short-term-memory）
 chat:

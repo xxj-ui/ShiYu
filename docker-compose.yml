@@ -87,12 +87,29 @@ services:
     restart: unless-stopped
     command: ["-config.file=/etc/tempo/tempo.yml"]
     ports:
-      - "4317:4317"     # OTLP gRPC
-      - "4318:4318"     # OTLP HTTP（应用推送到这里）
-      - "3200:3200"     # Tempo 查询接口（Grafana 数据源）
+      - "3200:3200"     # Tempo 查询接口（Grafana 数据源）；OTLP 只走 compose 网络内 4317，由 otel-collector 转发
     volumes:
       - ./docker/tempo/tempo.yml:/etc/tempo/tempo.yml:ro
       - tempodata:/var/tempo
+    networks: [bytecoach-net]
+
+  # ---------- 链路追踪：OTel Collector（收应用 OTLP，双发 Tempo 与 Langfuse 云端） ----------
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:latest
+    container_name: bytecoach-otel-collector
+    restart: unless-stopped
+    command: ["--config=/etc/otelcol-contrib/config.yaml"]
+    ports:
+      - "4318:4318"     # OTLP/HTTP（应用推送到这里）
+    environment:
+      # 值来自项目根 .env；缺失时 compose 直接报错
+      LANGFUSE_HOST: ${LANGFUSE_HOST:?LANGFUSE_HOST is required (set it in .env)}
+      LANGFUSE_SECRET_KEY: ${LANGFUSE_SECRET_KEY:?LANGFUSE_SECRET_KEY is required (set it in .env)}
+      LANGFUSE_PROJECT_ID: ${LANGFUSE_PROJECT_ID:?LANGFUSE_PROJECT_ID is required (set it in .env)}
+    volumes:
+      - ./docker/otel-collector/config.yaml:/etc/otelcol-contrib/config.yaml:ro
+    depends_on:
+      - tempo
     networks: [bytecoach-net]
 
 volumes:
