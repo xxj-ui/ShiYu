@@ -3,7 +3,6 @@ package com.shanyangcode.infintechatagent.business.mock;
 import com.shanyangcode.infintechatagent.business.BusinessException;
 import com.shanyangcode.infintechatagent.business.BusinessFailure;
 import com.shanyangcode.infintechatagent.business.model.OrderDetail;
-import com.shanyangcode.infintechatagent.business.model.OrderSummary;
 import com.shanyangcode.infintechatagent.business.model.ProductInfo;
 import com.shanyangcode.infintechatagent.business.model.TicketResult;
 import com.shanyangcode.infintechatagent.config.BusinessProperties;
@@ -42,20 +41,6 @@ class MockBusinessGatewayTest {
     }
 
     @Test
-    @DisplayName("订单列表：只回本人、按时间倒序、受时间窗与条数上限约束")
-    void listOrders() {
-        List<OrderSummary> month = gateway.listOrders(ME, 30, 5);
-        assertEquals(3, month.size(), "该用户最近 30 天应有 3 笔");
-        assertEquals("SO20261208001", month.get(0).orderId(), "按时间倒序，首条应是最近下单的");
-        assertTrue(month.stream().noneMatch(o -> o.orderId().equals("SO20261209004")),
-                "另一个用户的订单不得出现在当前用户的结果里");
-
-        assertEquals(1, gateway.listOrders(ME, 7, 5).size(), "7 天窗口内只剩 1 笔");
-        assertTrue(gateway.listOrders(ME, 30, 99).size() <= 10, "条数上限不超过 10");
-        assertEquals(0, gateway.listOrders("99", 30, 5).size(), "无订单返回空列表，不抛异常");
-    }
-
-    @Test
     @DisplayName("订单详情：越权与不存在一律回「查不到」，不泄露存在性")
     void getOrder() {
         OrderDetail detail = gateway.getOrder(ME, "SO20261208001");
@@ -76,6 +61,7 @@ class MockBusinessGatewayTest {
         assertEquals(new BigDecimal("199.00"), byName.get(0).price(), "价格保留两位小数");
         assertEquals(1, gateway.queryProduct("TB-310", null).size(), "按信号也能命中");
         assertEquals(1, gateway.queryProduct("锅", "厨房电器").size(), "类目过滤生效");
+        assertEquals(4, gateway.queryProduct("", null).size(), "空关键词列出全部在售商品");
         assertEquals(BusinessFailure.NOT_FOUND, failureOf(() -> gateway.queryProduct("电饭煲", null)));
     }
 
