@@ -29,6 +29,7 @@ import dev.langchain4j.service.tool.ToolExecutor;
 import dev.langchain4j.service.tool.ToolProvider;
 import jakarta.annotation.Resource;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
@@ -88,6 +89,10 @@ public class AiChatService {
     @Resource
     private ToolMetricsCollector toolMetricsCollector;
 
+    /** sendEmail 工具开关（application.yml 的 features.email-tool.enabled，默认关闭） */
+    @Value("${features.email-tool.enabled:false}")
+    private boolean emailToolEnabled;
+
     @Resource
     private SystemPromptAssembler systemPromptAssembler;
 
@@ -124,8 +129,10 @@ public class AiChatService {
 
     /** 本轮工具集提供者：本地工具（可裁剪）+ MCP 工具（原样） */
     private ToolProvider toolProvider() {
-        Map<ToolSpecification, ToolExecutor> localTools =
-                TurnBoundTools.of(toolMetricsCollector, ragTool, emailTool, profileTool, businessTool);
+        // sendEmail 默认不注册（开关关闭）；打开 features.email-tool.enabled 才暴露给模型
+        Map<ToolSpecification, ToolExecutor> localTools = emailToolEnabled
+                ? TurnBoundTools.of(toolMetricsCollector, ragTool, emailTool, profileTool, businessTool)
+                : TurnBoundTools.of(toolMetricsCollector, ragTool, profileTool, businessTool);
         ToolProvider mcp = new InstrumentedToolProvider(mcpToolProvider, toolMetricsCollector);
         return new IntentSkillToolProvider(localTools, mcp, skillCatalog);
     }

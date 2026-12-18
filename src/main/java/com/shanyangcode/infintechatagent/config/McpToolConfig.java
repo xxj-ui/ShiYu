@@ -20,6 +20,10 @@ public class McpToolConfig {
     @Value("${bigmodel.api-key}")
     private String bigmodelApiKey;
 
+    /** 客户端联网搜索开关（application.yml 的 mcp.client.enabled，默认 false） */
+    @Value("${mcp.client.enabled:false}")
+    private boolean clientEnabled;
+
     /** 智谱 web_search MCP 的 SSE 端点 */
     private static final String ZHIPU_SEARCH_SSE_URL =
             "https://open.bigmodel.cn/api/mcp/web_search/sse?Authorization=";
@@ -36,6 +40,10 @@ public class McpToolConfig {
 
     @Bean
     public McpToolProvider mcpToolProvider() {
+        if (!clientEnabled) {
+            log.info("⏭️ MCP 联网搜索已关闭（mcp.client.enabled=false）");
+            return McpToolProvider.builder().mcpClients(List.of()).build();
+        }
 
         List<McpClient> clients = new ArrayList<>();
 

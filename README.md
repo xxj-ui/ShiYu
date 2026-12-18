@@ -44,7 +44,7 @@
 
 **业务工具契约**：`listMyOrders` / `getOrder` / `queryProduct` / `createTicket` / `queryTicket` 五个工具统一走 `BusinessGateway`，四类失败语义（超时 / 无权限 / 查不到 / 上游异常）分别回填；建单前必须确认，同会话同订单 30 分钟幂等。
 
-**MCP 双向**：客户端消费智谱 `web_search`（只放行 `webSearchPro` / `webSearchGlobal`）；服务端把只读的 `retrieve` 暴露给外部 MCP 客户端，写入类工具不对外。
+**MCP 双向**：服务端把只读的 `retrieve` 暴露给外部 MCP 客户端，写入类工具不对外；客户端侧消费智谱 `web_search`（只放行 `webSearchPro` / `webSearchGlobal`）**默认关闭**（`mcp.client.enabled=false`），需要联网检索时在 `application.yml` 打开。`sendEmail` 同样默认关闭（`features.email-tool.enabled=false`）。
 
 **流式与可观测**：`/api/streamChat` 以 SSE 逐 token 返回，工具执行经 `TurnBoundTools` 绑定轮上下文。指标暴露在 `/api/actuator/prometheus`：`ai_model_*`、`rag_retrieval_*`、`tool_calls_total`、`tool_business_failures_total`、`intent_route_total`、`intent_recognition_seconds`、`intent_skill_activated_total`。
 
@@ -101,7 +101,7 @@ python scripts/verify-business-tools.py   # 验证 5 个业务工具：建单确
 | 向量库 | pgvector（`pgvector/pgvector:pg17`） | 库 `dp`，表 `dp_embedding` |
 | 业务库 | PostgreSQL（同实例） | 库 `bytecoach`：会话、消息、用户档案、提要 |
 | 缓存 | Redis 7 | 仅存窗口快照（派生视图，可丢弃） |
-| 工具协议 | MCP（Spring AI 1.0.0） | 客户端连智谱搜索；服务端暴露 `retrieve` |
+| 工具协议 | MCP（Spring AI 1.0.0） | 服务端暴露 `retrieve`；客户端智谱搜索默认关闭（`mcp.client.enabled`） |
 | 可观测 | Prometheus + Grafana 11.6 | 指标经 `/api/actuator/prometheus` 暴露 |
 | 前端 | React 18 + Vite 5 | SSE 消费 `/api/streamChat` |
 

@@ -97,6 +97,14 @@ langchain4j:
 bigmodel:
   api-key: ${BIGMODEL_API_KEY}
 
+# 功能开关：下列高风险/非核心能力默认关闭，需要时改 true
+features:
+  email-tool:
+    enabled: false          # sendEmail：真实外发邮件且与客服范围无关，暂关
+mcp:
+  client:
+    enabled: false          # 客户端联网搜索（智谱 web_search，外部网页=prompt injection 入口）；MCP Server 对外暴露 retrieve 不受影响
+
 # 知识库目录：相对仓库根目录，clone 下来即可用；换语料只改这里
 rag:
   docs-path: ./src/main/resources/docs
