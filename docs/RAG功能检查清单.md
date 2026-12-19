@@ -7,7 +7,9 @@
 🔧 创建递归文档分割器 - maxChunkSize:800, chunkOverlap:200
 🚀 [RAG配置] 初始化ContentRetriever
 ✅ [RAG配置] 粗排配置: maxResults=10, minScore=0.70
-✅ [RAG配置] Rerank精排配置: finalTopN=3（查询预处理已移除：中文嵌入不需要停用词过滤）
+🔧 创建句子聚合切块器 - size:500, overlap:100, minSize:80
+🚀 [RAG配置] 初始化稠密检索 ContentRetriever（按 D1 回退，maxResults=3, minScore=0.70，无 rerank）
+=== 关键词索引构建完成: N 个切片, M 个词元 ===
 🎯 [RAG配置] ContentRetriever初始化完成
 ```
 
@@ -45,9 +47,9 @@
 📥 [RAG检索] 开始 - 查询: '知道 怎么 用'
 🔍 [阶段1-粗排] 向量召回中...
 ✅ [阶段1-粗排] 召回 8 条候选文档
-🎯 [阶段2-精排] 开始Rerank重排序 (8 -> Top5)
-✅ [阶段2-精排] Rerank完成 - 最终返回 5 条精排结果
-📤 [RAG检索] 完成（Rerank模式） - 召回8条 → 精排Top5
+[RagTool] 检索成功，命中 N 条，query: ...
+（2026-12-19 起无 Rerank 日志；默认纯稠密装配，不出现 [Rag] route= 行；
+ 若启用 rag/hybrid 的 HybridContentRetriever 才会看到 [Rag] route=dense|keyword|both|empty）
 ```
 
 ## 功能验证步骤

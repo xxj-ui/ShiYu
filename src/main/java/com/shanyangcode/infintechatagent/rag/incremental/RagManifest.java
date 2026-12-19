@@ -15,6 +15,7 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -30,6 +31,8 @@ import java.util.stream.Collectors;
 public class RagManifest {
 
     private static final String MANIFEST_FILE = ".rag-manifest.json";
+    /** 索引规则版本（切块规则/向量化文本签名变化时 +1）：与磁盘清单不一致时丢弃旧清单并全量重建 */
+    public static final int INDEX_VERSION = 2;
     private static final DateTimeFormatter DTF = DateTimeFormatter.ISO_LOCAL_DATE_TIME;
 
     private final Path manifestPath;
@@ -37,6 +40,8 @@ public class RagManifest {
     private final ReentrantReadWriteLock rwLock = new ReentrantReadWriteLock();
 
     private ManifestData data;
+    /** 版本不一致被丢弃的旧清单里的 vectorId（启动时由调用方清理） */
+    private final List<String> staleVectorIds = new ArrayList<>();
 
     public RagManifest(@Value("${rag.docs-path}") String docsPath) {
         this.manifestPath = Paths.get(docsPath, MANIFEST_FILE);
@@ -117,16 +122,28 @@ public class RagManifest {
         }
     }
 
-    /** 清单文件是否存在 */
+    /** 清单是否可用（文件存在且已成功加载当前版本） */
     public boolean exists() {
-        return Files.exists(manifestPath);
+        return this.data != null && Files.exists(manifestPath);
+    }
+
+    /** 取出因版本升级而需要清理的旧向量 ID（取出后清空） */
+    public List<String> consumeStaleVectorIds() {
+        rwLock.writeLock().lock();
+        try {
+            List<String> out = List.copyOf(staleVectorIds);
+            staleVectorIds.clear();
+            return out;
+        } finally {
+            rwLock.writeLock().unlock();
+        }
     }
 
     // ========== 内部序列化 ==========
 
     @SuppressWarnings("unused")
     private static class ManifestData {
-        private int version = 1;
+        private int version = INDEX_VERSION;
         private String updatedAt;
         private Map<String, ManifestEntry> entries = new LinkedHashMap<>();
 
@@ -146,7 +163,30 @@ public class RagManifest {
         }
         try {
             byte[] bytes = Files.readAllBytes(manifestPath);
-            this.data = objectMapper.readValue(bytes, ManifestData.class);
+            ManifestData loaded = objectMapper.readValue(bytes, ManifestData.class);
+            if (loaded.version != INDEX_VERSION) {
+                // 索引规则升级：旧切片不能与新切片混检 → 丢弃旧清单、记下旧向量待清理、删文件触发全量重建
+                List<String> stale = new ArrayList<>();
+                if (loaded.entries != null) {
+                    for (ManifestEntry entry : loaded.entries.values()) {
+                        if (entry != null && entry.getChunks() != null) {
+                            for (ManifestEntry.ChunkEntry chunk : entry.getChunks()) {
+                                if (chunk != null && chunk.getVectorId() != null) {
+                                    stale.add(chunk.getVectorId());
+                                }
+                            }
+                        }
+                    }
+                }
+                log.warn("增量清单版本不匹配（文件 {} ≠ 当前 {}），丢弃旧清单并标记清理 {} 个旧向量",
+                        loaded.version, INDEX_VERSION, stale.size());
+                staleVectorIds.clear();
+                staleVectorIds.addAll(stale);
+                this.data = null;
+                Files.deleteIfExists(manifestPath);
+                return;
+            }
+            this.data = loaded;
             log.info("已加载增量清单: {} 个文件", data.entries.size());
         } catch (IOException e) {
             log.warn("读取增量清单失败，将重建: {}", e.getMessage());
@@ -157,6 +197,7 @@ public class RagManifest {
     private void save() {
         try {
             if (this.data == null) return;
+            this.data.version = INDEX_VERSION;
             this.data.updatedAt = LocalDateTime.now().format(DTF);
             // 确保父目录存在
             Files.createDirectories(manifestPath.getParent());

@@ -1,6 +1,7 @@
 package com.shanyangcode.infintechatagent.rag.incremental;
 
-import com.shanyangcode.infintechatagent.rag.RecursiveDocumentSplitter;
+import com.shanyangcode.infintechatagent.rag.SentenceAggregationSplitter;
+import com.shanyangcode.infintechatagent.rag.hybrid.KeywordSearcher;
 import dev.langchain4j.data.document.Document;
 import dev.langchain4j.data.document.Metadata;
 import dev.langchain4j.data.embedding.Embedding;
@@ -37,7 +38,10 @@ import java.util.stream.Stream;
 public class IncrementalDocIngestor {
 
     @Resource
-    private RecursiveDocumentSplitter documentSplitter;
+    private SentenceAggregationSplitter documentSplitter;
+
+    @Resource
+    private KeywordSearcher keywordSearcher;
 
     @Resource
     private EmbeddingModel embeddingModel;
@@ -151,11 +155,31 @@ public class IncrementalDocIngestor {
             // 2. 变换文本（与 RagConfig.textSegmentTransformer 保持一致）
             List<TextSegment> transformed = transformSegments(segments, fileName);
 
-            // 3. 全部嵌入并入库
-            List<ManifestEntry.ChunkEntry> chunkEntries = embedAndStore(transformed, fileName);
+            // 3. 全部嵌入并入库（失败回滚已写入的向量）
+            List<String> newIds = new ArrayList<>();
+            List<ManifestEntry.ChunkEntry> chunkEntries = new ArrayList<>(transformed.size());
+            try {
+                for (int i = 0; i < transformed.size(); i++) {
+                    TextSegment seg = transformed.get(i);
+                    Embedding embedding = embeddingModel.embed(seg.text()).content();
+                    String vectorId = embeddingStore.add(embedding, seg);
+                    newIds.add(vectorId);
+                    ManifestEntry.ChunkEntry ce = new ManifestEntry.ChunkEntry();
+                    ce.setVectorId(vectorId);
+                    ce.setSegmentHash(sha256(seg.text()));
+                    ce.setChunkIndex(i);
+                    chunkEntries.add(ce);
+                }
+            } catch (Exception embedError) {
+                rollbackNewVectors(newIds);
+                throw embedError;
+            }
 
-            // 4. 更新清单
+            // 4. 更新清单 + 关键词索引
             ragManifest.updateEntry(fileName, sha256(filePath), 1, chunkEntries);
+            for (int i = 0; i < chunkEntries.size(); i++) {
+                keywordSearcher.index(chunkEntries.get(i).getVectorId(), transformed.get(i).text());
+            }
 
             log.info("✅ 新文件索引完成: {} ({} 个切片)", fileName, chunkEntries.size());
         } catch (Exception e) {
@@ -163,8 +187,13 @@ public class IncrementalDocIngestor {
         }
     }
 
-    /** 已修改文件：段落级 hash 对比 → 仅处理差异部分 */
+    /**
+     * 已修改文件：整篇原子替换（openspec: add-hybrid-rag D6）。
+     * 顺序：切块 → 嵌入写入新切片（得 newIds）→ 成功后再删旧切片 → 更新清单与关键词索引。
+     * 任一步在删除旧切片之前失败：移除刚写入的新向量、清单不动（旧切片仍可检索）。
+     */
     private void processModifiedFile(Path filePath, String fileName, ManifestEntry oldEntry) {
+        List<String> newIds = new ArrayList<>();
         try {
             String content = Files.readString(filePath, StandardCharsets.UTF_8);
             if (content.isBlank()) {
@@ -173,100 +202,64 @@ public class IncrementalDocIngestor {
                 return;
             }
 
-            // 1. 切片
+            // 1. 切片 + 变换文本
             Document doc = Document.from(content, Metadata.from("file_name", fileName));
-            List<TextSegment> segments = documentSplitter.split(doc);
+            List<TextSegment> transformed = transformSegments(documentSplitter.split(doc), fileName);
 
-            // 2. 变换文本
-            List<TextSegment> transformed = transformSegments(segments, fileName);
-
-            // 3. 计算每个新切片的 hash
-            List<String> newHashes = transformed.stream()
-                    .map(seg -> sha256(seg.text()))
-                    .collect(Collectors.toList());
-
-            // 4. 建立"旧 hash → 旧 ChunkEntry"的索引
-            //  注：可能存在多个切片 hash 相同（内容重复段落），用 multi-map
-            Map<String, List<ManifestEntry.ChunkEntry>> oldByHash = new LinkedHashMap<>();
-            for (ManifestEntry.ChunkEntry ce : oldEntry.getChunks()) {
-                oldByHash.computeIfAbsent(ce.getSegmentHash(), k -> new ArrayList<>()).add(ce);
-            }
-
-            // 5. 三段判定
-            List<ManifestEntry.ChunkEntry> newChunkEntries = new ArrayList<>(transformed.size());
-            List<String> toDeleteIds = new ArrayList<>();
-
-            //  记录哪些旧条目已经被匹配消耗掉（处理 hash 重复的情况）
-            Map<String, Integer> consumedIndex = new HashMap<>();
-
-            for (int i = 0; i < newHashes.size(); i++) {
-                String hash = newHashes.get(i);
-                List<ManifestEntry.ChunkEntry> candidates = oldByHash.get(hash);
-
-                if (candidates == null) {
-                    // [ADD] 全新 hash → 需要嵌入
-                    Integer idx = i;
-                    newChunkEntries.add(null); // placeholder
-                } else {
-                    // 取一个未被消耗的匹配
-                    int ci = consumedIndex.getOrDefault(hash, 0);
-                    if (ci < candidates.size()) {
-                        ManifestEntry.ChunkEntry match = candidates.get(ci);
-                        consumedIndex.put(hash, ci + 1);
-                        newChunkEntries.add(match); // UNCHANGED，重用旧条目
-                    } else {
-                        // 匹配被消耗完 → 当作新增
-                        newChunkEntries.add(null);
-                    }
-                }
-            }
-
-            // 6. 未被消耗的旧条目 → [DELETE]
-            for (Map.Entry<String, List<ManifestEntry.ChunkEntry>> e : oldByHash.entrySet()) {
-                List<ManifestEntry.ChunkEntry> list = e.getValue();
-                int used = consumedIndex.getOrDefault(e.getKey(), 0);
-                for (int i = used; i < list.size(); i++) {
-                    toDeleteIds.add(list.get(i).getVectorId());
-                }
-            }
-
-            // 7. 执行删除
-            if (!toDeleteIds.isEmpty()) {
-                embeddingStore.removeAll(toDeleteIds);
-                log.info("  删除 {} 个过期切片", toDeleteIds.size());
-            }
-
-            // 8. 执行嵌入（仅 null 占位符对应 new 或 modified 的切片）
-            int embedCount = 0;
+            // 2. 先嵌入并写入新切片
+            List<ManifestEntry.ChunkEntry> newEntries = new ArrayList<>(transformed.size());
             for (int i = 0; i < transformed.size(); i++) {
-                if (newChunkEntries.get(i) == null) {
-                    TextSegment seg = transformed.get(i);
-                    Embedding embedding = embeddingModel.embed(seg.text()).content();
-                    String vectorId = embeddingStore.add(embedding, seg);
+                TextSegment seg = transformed.get(i);
+                Embedding embedding = embeddingModel.embed(seg.text()).content();
+                String vectorId = embeddingStore.add(embedding, seg);
+                newIds.add(vectorId);
+                ManifestEntry.ChunkEntry ce = new ManifestEntry.ChunkEntry();
+                ce.setVectorId(vectorId);
+                ce.setSegmentHash(sha256(seg.text()));
+                ce.setChunkIndex(i);
+                newEntries.add(ce);
+            }
 
-                    ManifestEntry.ChunkEntry ce = new ManifestEntry.ChunkEntry();
-                    ce.setVectorId(vectorId);
-                    ce.setSegmentHash(newHashes.get(i));
-                    ce.setChunkIndex(i);
-                    newChunkEntries.set(i, ce);
-                    embedCount++;
+            // 3. 新切片都写成功后再删旧切片
+            List<String> oldIds = oldEntry.getChunks() == null ? List.of() : oldEntry.getChunks().stream()
+                    .map(ManifestEntry.ChunkEntry::getVectorId)
+                    .filter(Objects::nonNull)
+                    .collect(Collectors.toList());
+            if (!oldIds.isEmpty()) {
+                embeddingStore.removeAll(oldIds);
+                for (String oldId : oldIds) {
+                    keywordSearcher.remove(oldId);
                 }
+                log.info("  删除 {} 个旧切片", oldIds.size());
             }
 
-            if (embedCount > 0) {
-                log.info("  嵌入 {} 个新/变更切片", embedCount);
+            // 4. 更新关键词索引与清单
+            for (int i = 0; i < newEntries.size(); i++) {
+                keywordSearcher.index(newEntries.get(i).getVectorId(), transformed.get(i).text());
             }
-
-            // 9. 更新清单
             ragManifest.updateEntry(fileName, sha256(filePath),
-                    oldEntry.getFileVersion() + 1, newChunkEntries);
+                    oldEntry.getFileVersion() + 1, newEntries);
 
-            int unchangedCount = newChunkEntries.size() - embedCount;
-            log.info("✅ 增量索引完成: {} — 未变: {}, 新增/修改: {}, 删除: {}",
-                    fileName, unchangedCount, embedCount, toDeleteIds.size());
-
+            log.info("✅ 增量索引完成（整篇原子替换）: {} — 新切片: {}, 旧切片: {}",
+                    fileName, newEntries.size(), oldIds.size());
         } catch (Exception e) {
-            log.error("❌ 增量索引失败: {}", fileName, e);
+            rollbackNewVectors(newIds);
+            log.error("❌ 增量索引失败（已回滚新切片，旧切片保留可检索）: {}", fileName, e);
+        }
+    }
+
+    /** 回滚刚写入的新切片向量与关键词索引 */
+    private void rollbackNewVectors(List<String> newIds) {
+        if (newIds == null || newIds.isEmpty()) {
+            return;
+        }
+        try {
+            embeddingStore.removeAll(newIds);
+        } catch (Exception ex) {
+            log.warn("回滚新向量失败: {}", ex.toString());
+        }
+        for (String id : newIds) {
+            keywordSearcher.remove(id);
         }
     }
 
@@ -282,6 +275,9 @@ public class IncrementalDocIngestor {
 
         if (!ids.isEmpty()) {
             embeddingStore.removeAll(ids);
+            for (String id : ids) {
+                keywordSearcher.remove(id);
+            }
             log.info("  清理 {} 个切片向量", ids.size());
         }
         ragManifest.removeEntry(fileName);
@@ -337,23 +333,6 @@ public class IncrementalDocIngestor {
                         seg.metadata()
                 ))
                 .collect(Collectors.toList());
-    }
-
-    /** 批量嵌入并存储，返回 ChunkEntry 列表 */
-    private List<ManifestEntry.ChunkEntry> embedAndStore(List<TextSegment> transformed, String fileName) {
-        List<ManifestEntry.ChunkEntry> entries = new ArrayList<>(transformed.size());
-        for (int i = 0; i < transformed.size(); i++) {
-            TextSegment seg = transformed.get(i);
-            Embedding embedding = embeddingModel.embed(seg.text()).content();
-            String vectorId = embeddingStore.add(embedding, seg);
-
-            ManifestEntry.ChunkEntry ce = new ManifestEntry.ChunkEntry();
-            ce.setVectorId(vectorId);
-            ce.setSegmentHash(sha256(seg.text()));
-            ce.setChunkIndex(i);
-            entries.add(ce);
-        }
-        return entries;
     }
 
     // ==================== SHA256 工具 ====================

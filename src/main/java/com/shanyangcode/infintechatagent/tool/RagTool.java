@@ -19,9 +19,8 @@ import java.util.stream.Collectors;
 public class RagTool {
 
     /**
-     * 完整检索链路：向量粗排(10 条, minScore 0.70)
-     * → qwen rerank 精排(Top3) → 逐级降级 → 监控埋点。
-     * 由 RagConfig#contentRetriever 装配，运行时实例是 ReRankingContentRetriever。
+     * 完整检索链路：混合检索（语义路 maxResults=20 / minScore=0.70 + 关键词路 top20 → RRF k=60 取 3）。
+     * 由 RagConfig#contentRetriever 装配，运行时实例是 HybridContentRetriever。
      * 本类只负责调用它并把结果转成文本，不再自己 embed / search。
      */
     @Resource
@@ -111,6 +110,6 @@ public class RagTool {
         String text = segment.text() != null ? segment.text() : "";
         return score != null
                 ? String.format("【来源：%s | 相似度：%.2f】\n%s", fileName, score, text)
-                : String.format("【来源：%s】\n%s", fileName, text);
+                : String.format("【来源：%s | 命中来源：关键词】\n%s", fileName, text);
     }
 }

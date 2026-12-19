@@ -21,6 +21,7 @@ public class RagMetricsCollector {
     private final ConcurrentMap<String, Counter> hitCountersCache = new ConcurrentHashMap<>();
     private final ConcurrentMap<String, Counter> missCountersCache = new ConcurrentHashMap<>();
     private final ConcurrentMap<String, Timer> retrievalTimersCache = new ConcurrentHashMap<>();
+    private final ConcurrentMap<String, Counter> routeCountersCache = new ConcurrentHashMap<>();
 
     public void recordHit(String userId, String sessionId) {
         String key = userId + "_" + sessionId;
@@ -39,6 +40,17 @@ public class RagMetricsCollector {
                 Counter.builder("rag_retrieval_miss_total")
                         .tag("user_id", userId)
                         .tag("session_id", sessionId)
+                        .register(meterRegistry)
+        );
+        counter.increment();
+    }
+
+    /** 混合检索的来源分布：dense / keyword / both / empty */
+    public void recordRoute(String route) {
+        String r = route == null ? "unknown" : route;
+        Counter counter = routeCountersCache.computeIfAbsent(r, k ->
+                Counter.builder("rag_retrieval_route_total")
+                        .tag("route", k)
                         .register(meterRegistry)
         );
         counter.increment();

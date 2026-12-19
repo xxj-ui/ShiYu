@@ -37,7 +37,7 @@ public void autoReloadDocuments()
 ## 2. 文档拆分优化
 
 ### 优化内容
-- 现行配置：Chunk 大小 **800** 字符，重叠 **200** 字符（`RagConfig:52`，`new RecursiveDocumentSplitter(800, 200)`）
+- 现行配置（2026-12-19 起）：`SentenceAggregationSplitter(500, 100, 80)`——Chunk 上限 **500** 字符、相邻块重叠 **100** 字符、过短块并入相邻块（`add-hybrid-rag` D4；旧配置 800/200 的缺陷见 §6）
 - 历史演进：300/100 → 500/150 → 800/200
 
 ### 优化原理
@@ -61,7 +61,7 @@ public void autoReloadDocuments()
 
 **已知缺陷**（未修）：一份 1748 字、含 40 行型号表的文档（表中无中文句号）在 800/200 下产出 6 块，其中一块 **1797 字符**（上限的 2.2 倍）、内容重复三次、边界从半句开始。根因是递归返回时已叠过一次 overlap，外层 `RecursiveDocumentSplitter` 又叠一次。规避手段：语料不放长表格；真要放型号/参数表时需先修 `addOverlap` 的叠加问题。
 
-**关于准确率**：本文档早期版本写过「提升 10-20%」，无实测来源，已删除。当前没有标注集，任何百分比都不可引用——评测计划见 `docs/下一步.md` P1。
+**关于准确率**：本文档早期版本写过「提升 10-20%」，无实测来源，已删除。2026-12-19 起已有检索层评测基线（§5）与混合检索对比（§6），只引用实测数字。
 
 ## 3. 查询预处理（已移除）
 
@@ -133,7 +133,9 @@ public void autoReloadDocuments()
    - 日志中 `[RAG_RETRIEVAL] query=` 应等于模型给出的原句（不再出现 `🔍 查询预处理:` 行）
    - 观察命中条数与来源文件是否合理
 
-## 4. 精排现状：当前不可用（2026-12-13 实测）
+## 4. 精排现状（历史：2026-12-19 已移除）
+
+> `add-hybrid-rag` D5：`QwenRerankClient` / `ReRankingContentRetriever` 已删除，检索不再调用 qwen3-rerank；以下为当时记录。
 
 重启后每轮检索的日志都是同一形态：
 
@@ -158,3 +160,24 @@ org.springframework.web.client.HttpClientErrorException$Unauthorized: 401 Unauth
 | 平均检索耗时 | 342.7 ms（含 rerank 401 失败开销） |
 
 **结论**：可答题召回没问题，但**纯向量阈值 0.70 拦不住无关问题**（6 条未覆盖主题 0 条拒答），这是切混合检索前必须盯住的口径；后续 hybrid 对比以这两列为基线（Recall@3 不降、无答案拒答率必须显著改善）。
+
+## 6. 混合检索实现与评测结论（2026-12-19，add-hybrid-rag Stage B）
+
+实现（代码保留在 `rag/hybrid/`）：
+- 切块器 `SentenceAggregationSplitter(500, 100, 80)` 替换并删除 `RecursiveDocumentSplitter`（修 §2.4 的 overlap 叠加缺陷）；
+- 关键词路：`KeywordTokenizer`（中文 bigram + 英文/数字整词）+ `KeywordSearcher`（内存倒排，启动时从 `dp_embedding` 构建，增删改同步维护）；
+- `RrfFusion(k=60, topK=3)` + `HybridContentRetriever`（语义路 20 / minScore 0.70 + 关键词路 20）；
+- 删除 `QwenRerankClient` / `ReRankingContentRetriever` 及对应测试；
+- `IncrementalDocIngestor` 改整篇原子替换（先写新再删旧 + 失败回滚新向量）；`RagManifest` 版本 1→2 触发全量重建（启动时清理旧清单 17 个旧向量并重建）。
+
+评测对比（同一 40 条数据集，`RetrievalEvalIT` 直调 `ContentRetriever`）：
+
+| 运行 | 检索实现 | Recall@3 | 无答案拒答率 | 平均耗时 |
+| :--- | :--- | :--- | :--- | :--- |
+| 基线 `retrieval-20261219-140355` | 纯向量 10 → 纯向量 Top3（rerank 401 降级） | 34/34 = 100.00% | 0/6 = 0.00% | 342.7 ms |
+| 混合 `retrieval-20261219-145523` | 语义 20/0.70 + 关键词 20 → RRF k=60 top3 | 34/34 = 100.00% | 0/6 = 0.00% | 69.5 ms |
+| 最终装配 `retrieval-20261219-145809` | 纯稠密 `EmbeddingStoreContentRetriever(maxResults=3, minScore=0.70)`，无 rerank | 34/34 = 100.00% | 0/6 = 0.00% | 130.7 ms |
+
+**结论（按 design D1 / tasks 4.4 回退）**：混合检索的 Recall@3 与基线**持平**（34/34 → 34/34，未高于基线）、无答案拒答率均为 0%（未提升），故 `RagConfig` 回退为纯稠密装配（Top3 / minScore 0.70），`rag/hybrid/` 代码与单测保留但默认不装配；rerank 移除带来的收益是确定的（无 401 报错、平均耗时下降）。可答题召回本来就 100%，混合检索当前语料下没有可度量收益。
+
+**遗留问题（下一变更）**：无答案拒答率 0%——6 条未覆盖主题的语义相似度在 0.71~0.79，`minScore=0.70` 放行了全部；真正提升拒答应靠提高阈值、加答案性判定或关键词路兜底，需在评测集上单独验证，不在本次范围。

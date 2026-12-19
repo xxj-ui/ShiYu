@@ -34,7 +34,7 @@
   <img src="./assets/readme/architecture.svg" width="100%" alt="一次对话的四步链路：请求进入 → 意图路由 → 模型与工具 → 输出与留痕；下方支撑层为知识库检索、业务工具契约、记忆与画像、可观测指标">
 </p>
 
-**工具化 RAG**：`AiServices` 不挂 `contentRetriever`（否则自动检索和工具调用会把同一句话检索两次）。索引在启动时全量构建，之后每 5 分钟按文件哈希增量。检索链路是 pgvector 粗排（10 条 / minScore 0.70）→ qwen3-rerank 精排 Top3，rerank 失败时三级降级回向量序。
+**工具化 RAG**：`AiServices` 不挂 `contentRetriever`（否则自动检索和工具调用会把同一句话检索两次）。索引在启动时全量构建，之后每 5 分钟按文件哈希增量（整篇原子替换，清单版本 2 触发重建）；切块器 `SentenceAggregationSplitter(500,100,80)`。检索默认装配纯稠密路（pgvector `maxResults=3` / `minScore=0.70`，无 rerank）；关键词 bigram 倒排 + RRF 混合检索实现在 `rag/hybrid/`，评测与基线持平后按 design D1 未装配（见 `docs/design/RAG优化总结.md` §5/§6）。
 
 **意图路由与工具裁剪**：FAQ（`resources/faq/faq.json`）精确命中直接返回，0 次模型调用；否则跑三路并发识别（意图 / 澄清 / 情绪，共享 2.5s deadline），命中候选后激活 `goods` / `order` / `ticket` skill，本轮只暴露通用工具 + `skill.tools`，并把 `SKILL.md` 追加进系统提示词。识别任何一路失败都降级回全量工具，不拦功能。
 
@@ -87,7 +87,7 @@ python scripts/verify-business-tools.py   # 验证 5 个业务工具：建单确
 - `docker compose` 在 `PG_PASSWORD` / `GRAFANA_PASSWORD` 缺失时直接报错退出，这是故意的——不给默认口令。
 - 首次启动要等索引建完再提问，否则检索阶段是空的。
 - 请从仓库根目录启动：`rag.docs-path` 与 `data/mock` 都是相对路径。
-- 精排需要有效的 `DASHSCOPE_API_KEY`；失效时每轮会降级为原始向量序，回答仍可用但质量下降。
+- 检索不再依赖 `DASHSCOPE_API_KEY`（qwen3-rerank 已于 2026-12-19 移除）。启动时 `RagManifest` 发现清单版本不一致会清旧向量并全量重建 17 篇语料。
 
 ## 技术栈
 
@@ -97,7 +97,7 @@ python scripts/verify-business-tools.py   # 验证 5 个业务工具：建单确
 | Agent 框架 | LangChain4j 1.1.0 | `AiServices` 声明式装配；`langchain4j-mcp` 客户端 |
 | 对话模型 | DeepSeek `deepseek-flash` | OpenAI 兼容协议，流式关闭思考链 |
 | 嵌入模型 | BGE small zh v1.5（本地 ONNX） | 512 维，无 API 成本，与 `dp_embedding` 表绑定 |
-| 重排模型 | `qwen3-rerank`（DashScope） | 精排 Top3；失败自动降级 |
+| 重排/混合检索 | 已移除 / 未装配 | qwen3-rerank 2026-12-19 删除；`rag/hybrid/`（bigram 倒排 + RRF）保留代码与单测，按评测结论默认不装配 |
 | 向量库 | pgvector（`pgvector/pgvector:pg17`） | 库 `dp`，表 `dp_embedding` |
 | 业务库 | PostgreSQL（同实例） | 库 `bytecoach`：会话、消息、用户档案、提要 |
 | 缓存 | Redis 7 | 仅存窗口快照（派生视图，可丢弃） |
@@ -128,7 +128,7 @@ python scripts/verify-business-tools.py   # 验证 5 个业务工具：建单确
 | :--- | :--- |
 | `ai/` `agent/` `orchestrator/` | `AiServices` 装配、对话服务、多 Agent 编排 |
 | `intent/` | FAQ 快答、三路并发识别、Skill 目录与工具裁剪 |
-| `rag/` | 检索、rerank、切分、增量索引与清单 |
+| `rag/` | 检索（稠密；`hybrid/` 混合检索保留未装配）、切块、增量索引与清单 |
 | `tool/` `business/` | 本地工具（RAG / 档案 / 邮件 / 业务）与 `BusinessGateway` 契约、Mock 网关 |
 | `memory/` | 窗口记忆、档案卡、会话提要、系统提示词装配 |
 | `persist/` | MyBatis-Plus 持久化（`chat_session` / `chat_message` / `user_profile`） |
@@ -152,12 +152,12 @@ python scripts/verify-business-tools.py   # 验证 5 个业务工具：建单确
 
 | 项 | 现状 |
 | :--- | :--- |
-| 输入输出护栏 | 没有 guardrail 实现（`guardrail/` 为空），安全约束靠提示词与工具契约 |
+| 输入输出护栏 | 已有输出护栏（PII 脱敏、虚假声明/编造工单号校验、流式句级）、建单确认硬校验（`ConsentGuard`）、档案指令过滤；**输入侧**护栏（超长/注入拒绝）未做 |
 | 业务上游 | 演示期 `business.gateway: mock`（`data/mock` 三个 JSON）；HTTP 网关待接上游 |
-| 精排 | 依赖 DashScope key，失败自动降级为向量序；需保证 key 有效 |
-| 切块器 | `RecursiveDocumentSplitter(800, 200)` 遇到无句号长表格会因 overlap 叠加产出超限块，当前靠语料不放表格规避 |
+| 检索 | 纯稠密 Top3 / minScore 0.70，无 rerank；无答案拒答率 0%（阈值偏松，待独立变更调） |
+| 切块器 | `SentenceAggregationSplitter(500, 100, 80)`；无句号长表格不再超限/重复（2026-12-19 修复） |
 | SSE 事件 | 只吐纯文本 token，尚无 `metadata / delta / end / error` 事件，前端看不到「正在检索 / 正在建单」状态 |
-| RAG 评测 | 没有标注集，只有命中率与耗时指标；`maxResults` / `minScore` 仍靠人工调参 |
+| RAG 评测 | 检索层：`evals/` 40 条评测集 + `RetrievalEvalIT`（Recall@3 34/34、无答案拒答率 0/6）；生成层评测未做 |
 | 工单范围 | 只做创建与查询，不做升级；退款、改地址、取消订单仍引导人工 |
 
 ## 文档导航
