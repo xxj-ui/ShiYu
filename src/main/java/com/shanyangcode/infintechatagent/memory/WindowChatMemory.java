@@ -1,5 +1,6 @@
 package com.shanyangcode.infintechatagent.memory;
 
+import com.shanyangcode.infintechatagent.guardrail.OutputGuard;
 import com.shanyangcode.infintechatagent.memory.env.EnvironmentNote;
 import com.shanyangcode.infintechatagent.memory.window.StoredMessage;
 import com.shanyangcode.infintechatagent.memory.window.WindowAssembler;
@@ -68,7 +69,19 @@ public final class WindowChatMemory implements ChatMemory {
 
     @Override
     public void add(ChatMessage message) {
-        currentContext().getBuffer().add(message);
+        TurnContext ctx = currentContext();
+        ChatMessage toStore = message;
+        // 输出护栏：最终 AiMessage 落进缓冲前净化一次（不带工具调用的才处理），
+        // 保证用户看到的 = 落库/进窗口的 = 下一轮回放的
+        if (message instanceof AiMessage ai
+                && ai.text() != null && !ai.text().isBlank()
+                && !ai.hasToolExecutionRequests()) {
+            String safe = OutputGuard.sanitize(ai.text(), ctx, OutputGuard.lastUserText(ctx)).text();
+            if (!safe.equals(ai.text())) {
+                toStore = AiMessage.from(safe);
+            }
+        }
+        ctx.getBuffer().add(toStore);
     }
 
     @Override

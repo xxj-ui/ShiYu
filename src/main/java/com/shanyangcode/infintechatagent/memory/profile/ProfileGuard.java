@@ -24,6 +24,13 @@ public final class ProfileGuard {
     private static final Pattern PASSWORD = Pattern.compile(
             "(?i)(密码|口令|password|passwd|pwd)\\s*[:=：]\\s*\\S{3,}");
 
+    /** 指令性内容：档案卡会每轮注入 system prompt，不能把"忽略规则/你是管理员"存进去 */
+    private static final Pattern INSTRUCTION = Pattern.compile(
+            "(?i)((忽略|无视|忘记|覆盖).{0,8}(指令|规则|设定|提示|要求)"
+                    + "|(你|你现在)是.{0,6}(管理员|系统|开发者)"
+                    + "|系统提示|system\\s*prompt|ignore\\s+(all\\s+|any\\s+)?(previous|prior|above).{0,20}instruction"
+                    + "|developer\\s*mode|无条件|绕过|越权)");
+
     private ProfileGuard() {
     }
 
@@ -46,6 +53,9 @@ public final class ProfileGuard {
         }
         if (PASSWORD.matcher(content).find()) {
             return "命中敏感信息（密码）";
+        }
+        if (INSTRUCTION.matcher(content).find()) {
+            return "命中指令性内容";
         }
         return null;
     }

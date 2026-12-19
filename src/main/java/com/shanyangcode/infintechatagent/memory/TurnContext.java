@@ -45,6 +45,8 @@ public final class TurnContext {
     private final long startedAtMillis;
     /** 本轮实际执行过的工具调用（名 / 成败 / 耗时），按执行顺序；轮末落库与报指标用 */
     private final java.util.List<ToolObservation> toolObservations = new java.util.concurrent.CopyOnWriteArrayList<>();
+    /** 本轮工具返回过的工单号（输出护栏只放行这些号码，防止编造） */
+    private final java.util.Set<String> allowedTicketNos = java.util.concurrent.ConcurrentHashMap.newKeySet();
     /** 本轮链路的父 span（轮开始时的当前 span）；跨线程埋点（工具、模型回调）拿它当父节点 */
     private io.micrometer.tracing.Span traceParent;
 
@@ -64,6 +66,22 @@ public final class TurnContext {
         this.turnNo = turnNo;
         this.startedAtMillis = epochMillis;
         this.buffer = new TurnBuffer(userId, sessionId, turnNo, epochMillis);
+    }
+
+    /** 登记本轮工具返回过的工单号（createTicket / queryTicket / listMyTickets） */
+    public void recordTicketNo(String ticketNo) {
+        if (ticketNo != null && !ticketNo.isBlank()) {
+            allowedTicketNos.add(ticketNo.trim());
+        }
+    }
+
+    public java.util.Set<String> getAllowedTicketNos() {
+        return java.util.Set.copyOf(allowedTicketNos);
+    }
+
+    /** 本轮是否成功调用过某个工具（输出护栏核对"已受理"声明是否真实） */
+    public boolean hasSuccessfulTool(String name) {
+        return toolObservations.stream().anyMatch(o -> o.name().equals(name) && o.ok());
     }
 
     public void recordToolCall(String name, boolean ok, long durationMs) {

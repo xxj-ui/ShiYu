@@ -4,6 +4,7 @@ package com.shanyangcode.infintechatagent.controller;
 import com.shanyangcode.infintechatagent.Monitor.MonitorContext;
 import com.shanyangcode.infintechatagent.Monitor.MonitorContextHolder;
 import com.shanyangcode.infintechatagent.ai.AiChat;
+import com.shanyangcode.infintechatagent.guardrail.OutputGuard;
 import com.shanyangcode.infintechatagent.intent.IntentGate;
 import com.shanyangcode.infintechatagent.memory.TurnContext;
 import com.shanyangcode.infintechatagent.memory.TurnContextHolder;
@@ -69,20 +70,23 @@ public class AiChatController {
             // ① FAQ 精确快答：命中直接回答（0 次模型调用），落库后返回
             Optional<String> direct = intentGate.directAnswer(ctx, prompt);
             if (direct.isPresent()) {
-                intentGate.commitDirect(ctx, prompt, direct.get());
+                String safe = OutputGuard.sanitize(direct.get(), ctx, prompt).text();
+                intentGate.commitDirect(ctx, prompt, safe);
                 ok = true;
-                return direct.get();
+                return safe;
             }
             // ②③ 三路并发识别 → 候选校验 / Skill 激活；澄清短路时直接返回追问
             Optional<String> clarify = intentGate.prepare(ctx, prompt);
             if (clarify.isPresent()) {
-                intentGate.commitDirect(ctx, prompt, clarify.get());
+                String safe = OutputGuard.sanitize(clarify.get(), ctx, prompt).text();
+                intentGate.commitDirect(ctx, prompt, safe);
                 ok = true;
-                return clarify.get();
+                return safe;
             }
             String answer = aiChat.chat(ctx.memoryId(), prompt);
+            String safe = OutputGuard.sanitize(answer, ctx, prompt).text();
             ok = true;
-            return answer;
+            return safe;
         } finally {
             if (ok) {
                 closeTurn(ctx);
@@ -123,15 +127,18 @@ public class AiChatController {
             // ① FAQ 精确快答 / ② 识别 + 澄清短路：命中就直接返回单段文本流
             Optional<String> direct = intentGate.directAnswer(ctx, prompt);
             if (direct.isPresent()) {
-                intentGate.commitDirect(ctx, prompt, direct.get());
-                body = Flux.just(direct.get());
+                String safe = OutputGuard.sanitize(direct.get(), ctx, prompt).text();
+                intentGate.commitDirect(ctx, prompt, safe);
+                body = Flux.just(safe);
             } else {
                 Optional<String> clarify = intentGate.prepare(ctx, prompt);
                 if (clarify.isPresent()) {
-                    intentGate.commitDirect(ctx, prompt, clarify.get());
-                    body = Flux.just(clarify.get());
+                    String safe = OutputGuard.sanitize(clarify.get(), ctx, prompt).text();
+                    intentGate.commitDirect(ctx, prompt, safe);
+                    body = Flux.just(safe);
                 } else {
-                    body = aiChat.streamChat(ctx.memoryId(), prompt);
+                    // 流式输出护栏：句级 hold-back，边生成边校验后放出
+                    body = OutputGuard.guardFlux(aiChat.streamChat(ctx.memoryId(), prompt), ctx, prompt);
                 }
             }
             return body.doFinally(signal -> {
@@ -168,8 +175,9 @@ public class AiChatController {
         boolean ok = false;
         try {
             String result = simpleOrchestrator.process(ctx.memoryId(), chatRequest.getPrompt());
+            String safe = OutputGuard.sanitize(result, ctx, chatRequest.getPrompt()).text();
             ok = true;
-            return result;
+            return safe;
         } finally {
             if (ok) {
                 closeTurn(ctx);

@@ -8,6 +8,7 @@ import com.shanyangcode.infintechatagent.business.model.OrderSummary;
 import com.shanyangcode.infintechatagent.business.model.ProductInfo;
 import com.shanyangcode.infintechatagent.business.model.TicketResult;
 import com.shanyangcode.infintechatagent.business.model.TicketSummary;
+import com.shanyangcode.infintechatagent.guardrail.ConsentGuard;
 import com.shanyangcode.infintechatagent.memory.TurnContext;
 import com.shanyangcode.infintechatagent.memory.TurnContextHolder;
 import com.shanyangcode.infintechatagent.Monitor.ToolMetricsCollector;
@@ -50,14 +51,17 @@ class BusinessToolTest {
     private BusinessGateway gateway;
     private SimpleMeterRegistry meterRegistry;
     private ToolMetricsCollector toolMetrics;
+    private ConsentGuard consentGuard;
     private BusinessTool tool;
 
     @BeforeEach
     void setUp() {
         gateway = mock(BusinessGateway.class);
+        consentGuard = mock(ConsentGuard.class);
+        when(consentGuard.allows(any())).thenReturn(true);
         meterRegistry = new SimpleMeterRegistry();
         toolMetrics = new ToolMetricsCollector(meterRegistry);
-        tool = new BusinessTool(gateway, toolMetrics);
+        tool = new BusinessTool(gateway, toolMetrics, consentGuard);
         TurnContextHolder.set(new TurnContext(USER_ID, SESSION_ID, null, 0, 1, System.currentTimeMillis()));
     }
 
@@ -158,6 +162,17 @@ class BusinessToolTest {
         assertTrue(first.contains("SY-20261214-0008"), first);
         assertTrue(second.contains("SY-20261214-0008"), second);
         assertTrue(second.contains("沿用原单号"), second);
+    }
+
+    @Test
+    @DisplayName("createTicket：没有用户明确同意的对话证据时被护栏拦下，不调网关")
+    void createTicketRequiresConsentEvidence() {
+        when(consentGuard.allows(any())).thenReturn(false);
+        String text = tool.createTicket("SO20261208001", "加湿器漏水", "13800001234", "NORMAL");
+        verifyNoInteractions(gateway);
+        assertTrue(text.contains("未建单"), text);
+        assertTrue(text.contains("明确同意"), text);
+        assertTrue(text.contains("复述"), text);
     }
 
     @Test

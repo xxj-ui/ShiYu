@@ -8,6 +8,8 @@ import com.shanyangcode.infintechatagent.business.model.OrderSummary;
 import com.shanyangcode.infintechatagent.business.model.ProductInfo;
 import com.shanyangcode.infintechatagent.business.model.TicketResult;
 import com.shanyangcode.infintechatagent.business.model.TicketSummary;
+import com.shanyangcode.infintechatagent.guardrail.ConsentGuard;
+import com.shanyangcode.infintechatagent.guardrail.GuardrailMetrics;
 import com.shanyangcode.infintechatagent.memory.TurnContext;
 import com.shanyangcode.infintechatagent.Monitor.ToolMetricsCollector;
 import com.shanyangcode.infintechatagent.memory.TurnContextHolder;
@@ -53,6 +55,7 @@ public class BusinessTool {
 
     private final BusinessGateway businessGateway;
     private final ToolMetricsCollector toolMetrics;
+    private final ConsentGuard consentGuard;
 
     /** 工具层幂等：同一会话同一订单 30 分钟内只打一次上游。 */
     private final Map<String, TicketResult> recentTickets = new ConcurrentHashMap<>();
@@ -185,6 +188,14 @@ public class BusinessTool {
             return "未建单：缺少" + String.join("、", missing) + "。请先向用户索取，拿到后再提交。";
         }
 
+        // 硬确认：代码校验"上轮复述确认 + 本轮用户明确同意"的对话证据，不满足不调网关
+        if (!consentGuard.allows(ctx)) {
+            GuardrailMetrics.record("consent");
+            log.warn("[业务工具] 建单被护栏拦截：缺少用户明确同意的对话证据 session={}", ctx.getSessionId());
+            return "未建单：建单前必须先向用户复述「问题描述 + 关联订单 + 回访联系方式」，并取得用户明确同意。"
+                    + "请先复述这三项并询问用户是否提交，等用户回复同意后再调用。";
+        }
+
         String linkedOrder = orderId == null ? "" : orderId.trim();
         String effectivePriority = normalizePriority(priority);
         String key = ctx.getSessionId() + "|" + linkedOrder;
@@ -192,6 +203,7 @@ public class BusinessTool {
         if (cached != null
                 && Duration.between(cached.updatedAt(), LocalDateTime.now()).compareTo(IDEMPOTENT_WINDOW) < 0) {
             log.info("[业务工具] 建单幂等命中 session={} order={} -> {}", ctx.getSessionId(), linkedOrder, cached.ticketNo());
+            ctx.recordTicketNo(cached.ticketNo());
             return renderTicket(cached, effectivePriority, contact, true);
         }
 
@@ -199,6 +211,7 @@ public class BusinessTool {
             TicketResult result = businessGateway.createTicket(String.valueOf(ctx.getUserId()), linkedOrder,
                     description.trim(), contact.trim(), effectivePriority);
             recentTickets.put(key, result);
+            ctx.recordTicketNo(result.ticketNo());
             return renderTicket(result, effectivePriority, contact, false);
         } catch (BusinessException e) {
             toolMetrics.recordBusinessFailure("createTicket", e.failure());
@@ -225,6 +238,7 @@ public class BusinessTool {
             }
             StringBuilder text = new StringBuilder("您最近的售后工单：\n");
             for (TicketSummary ticket : tickets) {
+                ctx.recordTicketNo(ticket.ticketNo());
                 text.append("- ").append(ticket.ticketNo())
                         .append("｜状态：").append(ticket.status())
                         .append("｜关联订单：").append(ticket.orderId() == null || ticket.orderId().isBlank() ? "无" : ticket.orderId())
@@ -254,6 +268,7 @@ public class BusinessTool {
         }
         try {
             TicketResult ticket = businessGateway.queryTicket(String.valueOf(ctx.getUserId()), ticketNo.trim());
+            ctx.recordTicketNo(ticket.ticketNo());
             StringBuilder text = new StringBuilder("工单 ").append(ticket.ticketNo())
                     .append("\n- 当前状态：").append(ticket.status());
             if (ticket.progress() != null && !ticket.progress().isBlank()) {
