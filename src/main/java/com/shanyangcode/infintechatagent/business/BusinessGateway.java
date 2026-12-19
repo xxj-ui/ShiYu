@@ -4,6 +4,7 @@ import com.shanyangcode.infintechatagent.business.model.OrderDetail;
 import com.shanyangcode.infintechatagent.business.model.OrderSummary;
 import com.shanyangcode.infintechatagent.business.model.ProductInfo;
 import com.shanyangcode.infintechatagent.business.model.TicketResult;
+import com.shanyangcode.infintechatagent.business.model.TicketSummary;
 
 import java.util.List;
 
@@ -60,9 +61,17 @@ public interface BusinessGateway {
     TicketResult createTicket(String userId, String orderId, String description, String contact, String priority);
 
     /**
-     * 按工单号查进度。
+     * 按工单号查进度（含处理进度文字）。
      *
      * @throws BusinessException 工单不存在或不属于该用户（{@link BusinessFailure#NOT_FOUND}）
      */
     TicketResult queryTicket(String userId, String ticketNo);
+
+    /**
+     * 列出当前用户最近的工单摘要，按更新时间倒序。
+     *
+     * @param limit 最多返回几条
+     * @return 可能为空列表（没有工单不是错误）
+     */
+    List<TicketSummary> listTickets(String userId, int limit);
 }

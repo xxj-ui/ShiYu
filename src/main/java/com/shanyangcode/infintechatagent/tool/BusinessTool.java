@@ -7,6 +7,7 @@ import com.shanyangcode.infintechatagent.business.model.OrderDetail;
 import com.shanyangcode.infintechatagent.business.model.OrderSummary;
 import com.shanyangcode.infintechatagent.business.model.ProductInfo;
 import com.shanyangcode.infintechatagent.business.model.TicketResult;
+import com.shanyangcode.infintechatagent.business.model.TicketSummary;
 import com.shanyangcode.infintechatagent.memory.TurnContext;
 import com.shanyangcode.infintechatagent.Monitor.ToolMetricsCollector;
 import com.shanyangcode.infintechatagent.memory.TurnContextHolder;
@@ -130,18 +131,16 @@ public class BusinessTool {
     }
 
     @Tool("""
-            查询商品的价格、库存状态、规格型号与保修月数。
+            查询商城在售商品的价格、库存状态、规格型号与保修月数；不传关键词时返回全部在售商品。
             价格与库存只以本工具返回为准：不要用知识库文本、也不要联网搜索来回答价格。
             """)
     public String queryProduct(
-            @P("商品名称或型号关键词，例如「加湿器」「HUM-4L-WH」；不能为空") String keyword,
+            @P("商品名称或型号关键词，例如「加湿器」「HUM-4L-WH」；留空则查询全部在售商品") String keyword,
             @P("可选：商品类目，例如「厨房电器」；不确定就不要传") String category) {
 
-        if (keyword == null || keyword.isBlank()) {
-            return "请提供更准确的型号或商品名。";
-        }
         try {
-            List<ProductInfo> products = businessGateway.queryProduct(keyword.trim(), category);
+            String kw = keyword == null ? "" : keyword.trim();
+            List<ProductInfo> products = businessGateway.queryProduct(kw, category);
             StringBuilder text = new StringBuilder("商品查询结果：\n");
             for (ProductInfo product : products) {
                 text.append("- ").append(product.productName())
@@ -208,6 +207,39 @@ public class BusinessTool {
     }
 
     @Tool("""
+            列出当前用户最近的售后工单：工单号、关联订单号、状态、更新时间。
+            用户没记住工单号、问「我之前提交的工单怎么样了」时先调用本工具，让用户确认是哪一张，
+            确认后再按需调用 queryTicket；不要猜测是哪一张工单。
+            """)
+    public String listMyTickets(@P("最多返回几条，不传默认 5，最多 10") Integer limit) {
+
+        TurnContext ctx = TurnContextHolder.get();
+        if (ctx == null) {
+            return "查询失败：缺少会话上下文，请直接回答用户";
+        }
+        try {
+            List<TicketSummary> tickets = businessGateway.listTickets(
+                    String.valueOf(ctx.getUserId()), limit == null ? DEFAULT_LIMIT : limit);
+            if (tickets.isEmpty()) {
+                return "当前没有查到您的售后工单。如果用户想登记新的售后问题，请先了解情况（建单前必须复述并取得同意）。";
+            }
+            StringBuilder text = new StringBuilder("您最近的售后工单：\n");
+            for (TicketSummary ticket : tickets) {
+                text.append("- ").append(ticket.ticketNo())
+                        .append("｜状态：").append(ticket.status())
+                        .append("｜关联订单：").append(ticket.orderId() == null || ticket.orderId().isBlank() ? "无" : ticket.orderId())
+                        .append("｜更新：").append(ticket.updatedAt() == null ? "未知" : ticket.updatedAt().format(TIME))
+                        .append('\n');
+            }
+            text.append("请让用户确认要看哪一张工单；确认前不要猜测。");
+            return text.toString();
+        } catch (BusinessException e) {
+            toolMetrics.recordBusinessFailure("listMyTickets", e.failure());
+            return "查询失败：" + e.userFacingMessage() + actionHint(e);
+        }
+    }
+
+    @Tool("""
             按工单号查询处理进度。只能查当前用户自己的工单；工单号必须是工具返回过的号码，
             不能自己编造，也不要拿订单号当工单号。
             """)
@@ -218,12 +250,17 @@ public class BusinessTool {
             return "查询失败：缺少会话上下文，请直接回答用户";
         }
         if (ticketNo == null || ticketNo.isBlank()) {
-            return "请提供工单号；如果用户没有，可先说明可以为他建一张工单。";
+            return "请提供工单号；如果用户没有记单号，先调用 listMyTickets 列出最近工单让用户确认，或说明可以为他建一张新工单。";
         }
         try {
             TicketResult ticket = businessGateway.queryTicket(String.valueOf(ctx.getUserId()), ticketNo.trim());
-            return "工单 " + ticket.ticketNo() + " 当前状态：" + ticket.status()
-                    + "（更新于 " + (ticket.updatedAt() == null ? "未知" : ticket.updatedAt().format(TIME)) + "）";
+            StringBuilder text = new StringBuilder("工单 ").append(ticket.ticketNo())
+                    .append("\n- 当前状态：").append(ticket.status());
+            if (ticket.progress() != null && !ticket.progress().isBlank()) {
+                text.append("\n- 处理进度：").append(ticket.progress());
+            }
+            text.append("\n- 最近更新：").append(ticket.updatedAt() == null ? "未知" : ticket.updatedAt().format(TIME));
+            return text.toString();
         } catch (BusinessException e) {
             toolMetrics.recordBusinessFailure("queryTicket", e.failure());
             if (e.failure() == BusinessFailure.NOT_FOUND) {
@@ -237,8 +274,11 @@ public class BusinessTool {
         StringBuilder text = new StringBuilder();
         text.append(reused ? "该订单已有工单，沿用原单号：" : "已提交工单：")
                 .append(result.ticketNo())
-                .append("，当前状态「").append(result.status()).append("」。\n")
-                .append("- 回访联系方式：").append(maskContact(contact)).append('\n');
+                .append("，当前状态「").append(result.status()).append("」。\n");
+        if (result.progress() != null && !result.progress().isBlank()) {
+            text.append("- 处理进度：").append(result.progress()).append('\n');
+        }
+        text.append("- 回访联系方式：").append(maskContact(contact)).append('\n');
         if ("URGENT".equals(priority)) {
             text.append("- 已标记为人工处理（优先级 URGENT）：这里只代表优先级已标注，人工会在工作时间内联系用户，不代表已经被人工受理。\n");
         }

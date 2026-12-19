@@ -13,5 +13,6 @@ public record MockTicket(
         String contact,
         String status,
         String priority,
+        String progress,
         LocalDateTime updatedAt) {
 }

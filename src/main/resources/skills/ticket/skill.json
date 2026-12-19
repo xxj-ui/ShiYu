@@ -2,5 +2,9 @@
   "name": "ticket",
   "version": "1.0.0",
   "description": "售后受理与工单进度：创建工单（建单前必须确认）、查询工单、标记转人工。",
-  "tools": ["createTicket", "queryTicket"]
+  "tools": [
+    "createTicket",
+    "listMyTickets",
+    "queryTicket"
+  ]
 }

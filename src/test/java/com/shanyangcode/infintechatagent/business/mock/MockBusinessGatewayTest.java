@@ -3,8 +3,10 @@ package com.shanyangcode.infintechatagent.business.mock;
 import com.shanyangcode.infintechatagent.business.BusinessException;
 import com.shanyangcode.infintechatagent.business.BusinessFailure;
 import com.shanyangcode.infintechatagent.business.model.OrderDetail;
+import com.shanyangcode.infintechatagent.business.model.OrderSummary;
 import com.shanyangcode.infintechatagent.business.model.ProductInfo;
 import com.shanyangcode.infintechatagent.business.model.TicketResult;
+import com.shanyangcode.infintechatagent.business.model.TicketSummary;
 import com.shanyangcode.infintechatagent.config.BusinessProperties;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -89,8 +91,20 @@ class MockBusinessGatewayTest {
     void queryTicket() {
         TicketResult ticket = gateway.queryTicket(ME, "SY-20261213-0007");
         assertEquals("处理中", ticket.status());
+        assertTrue(ticket.progress() != null && !ticket.progress().isBlank(), "应返回处理进度");
 
         assertEquals(BusinessFailure.NOT_FOUND, failureOf(() -> gateway.queryTicket(OTHER, "SY-20261213-0007")));
+    }
+
+    @Test
+    @DisplayName("工单列表：只回本人、按更新时间倒序、受条数上限约束")
+    void listTickets() {
+        TicketResult created = gateway.createTicket(ME, "SO20261208001", "加湿器漏水", "13800001234", "NORMAL");
+        List<TicketSummary> mine = gateway.listTickets(ME, 5);
+        assertTrue(mine.size() >= 2, "应包含演示工单与新建工单");
+        assertEquals(created.ticketNo(), mine.get(0).ticketNo(), "按更新时间倒序，新建的排最前");
+        assertTrue(gateway.listTickets(OTHER, 5).isEmpty(), "没有工单返回空列表，不泄露他人工单");
+        assertTrue(gateway.listTickets(ME, 1).size() <= 1, "条数上限生效");
     }
 
     @Test
@@ -118,7 +132,8 @@ class MockBusinessGatewayTest {
                 components(OrderDetail.class));
         assertEquals(List.of("productName", "model", "spec", "category", "price", "stockStatus", "warrantyMonths"),
                 components(ProductInfo.class));
-        assertEquals(List.of("ticketNo", "status", "updatedAt"), components(TicketResult.class));
+        assertEquals(List.of("ticketNo", "status", "progress", "updatedAt"), components(TicketResult.class));
+        assertEquals(List.of("ticketNo", "orderId", "status", "updatedAt"), components(TicketSummary.class));
     }
 
     private static List<String> components(Class<? extends Record> type) {

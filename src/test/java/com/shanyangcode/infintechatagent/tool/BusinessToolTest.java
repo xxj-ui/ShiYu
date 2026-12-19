@@ -7,6 +7,7 @@ import com.shanyangcode.infintechatagent.business.model.OrderDetail;
 import com.shanyangcode.infintechatagent.business.model.OrderSummary;
 import com.shanyangcode.infintechatagent.business.model.ProductInfo;
 import com.shanyangcode.infintechatagent.business.model.TicketResult;
+import com.shanyangcode.infintechatagent.business.model.TicketSummary;
 import com.shanyangcode.infintechatagent.memory.TurnContext;
 import com.shanyangcode.infintechatagent.memory.TurnContextHolder;
 import com.shanyangcode.infintechatagent.Monitor.ToolMetricsCollector;
@@ -114,11 +115,14 @@ class BusinessToolTest {
     }
 
     @Test
-    @DisplayName("queryProduct：关键词为空不调网关；正常结果含价格、库存与保修")
+    @DisplayName("queryProduct：空关键词列出全部；正常结果含价格、库存与保修")
     void queryProductRules() {
-        String blank = tool.queryProduct("", null);
-        verifyNoInteractions(gateway);
-        assertTrue(blank.contains("请提供更准确的型号或商品名"), blank);
+        when(gateway.queryProduct("", null)).thenReturn(List.of(product()));
+        String all = tool.queryProduct(" ", null);
+        assertTrue(all.contains("¥199.00"), all);
+        String nullKeyword = tool.queryProduct(null, null);
+        assertTrue(nullKeyword.contains("商品查询结果"), nullKeyword);
+        verify(gateway, times(2)).queryProduct("", null);
 
         when(gateway.queryProduct("加湿器", null)).thenReturn(List.of(product()));
         String text = tool.queryProduct("加湿器", null);
@@ -145,7 +149,7 @@ class BusinessToolTest {
     @DisplayName("createTicket：同会话同订单 30 分钟内幂等，网关只被调一次")
     void createTicketIdempotent() {
         when(gateway.createTicket(eq("1"), eq("SO20261208001"), anyString(), anyString(), anyString()))
-                .thenReturn(new TicketResult("SY-20261214-0008", "待处理", LocalDateTime.now()));
+                .thenReturn(new TicketResult("SY-20261214-0008", "待处理", "已提交，等待客服受理", LocalDateTime.now()));
 
         String first = tool.createTicket("SO20261208001", "加湿器漏水", "13800001234", "NORMAL");
         String second = tool.createTicket("SO20261208001", "加湿器漏水（又说了一遍）", "13800001234", "NORMAL");
@@ -160,7 +164,7 @@ class BusinessToolTest {
     @DisplayName("createTicket：URGENT 只标优先级、不谎称已受理，号码脱敏")
     void createTicketUrgent() {
         when(gateway.createTicket(anyString(), anyString(), anyString(), anyString(), anyString()))
-                .thenReturn(new TicketResult("SY-20261214-0011", "待处理", LocalDateTime.now()));
+                .thenReturn(new TicketResult("SY-20261214-0011", "待处理", "已提交，等待客服受理", LocalDateTime.now()));
 
         String text = tool.createTicket("SO20261208001", "漏水", "13800001234", "URGENT");
         verify(gateway).createTicket("1", "SO20261208001", "漏水", "13800001234", "URGENT");
@@ -179,6 +183,33 @@ class BusinessToolTest {
         String text = tool.queryTicket("SY-20261213-0007");
         assertTrue(text.contains("工单不存在"), text);
         assertTrue(text.contains("核对工单号"), text);
+    }
+
+    @Test
+    @DisplayName("listMyTickets：只列本人候选；空列表给明确文案")
+    void listMyTickets() {
+        when(gateway.listTickets("1", 5)).thenReturn(List.of(
+                new TicketSummary("SY-20261213-0007", "SO20261208001", "处理中", LocalDateTime.of(2026, 12, 13, 9, 30))));
+        String text = tool.listMyTickets(null);
+        assertTrue(text.contains("SY-20261213-0007"), text);
+        assertTrue(text.contains("处理中"), text);
+        assertTrue(text.contains("SO20261208001"), text);
+        assertTrue(text.contains("确认"), text);
+
+        when(gateway.listTickets("1", 5)).thenReturn(List.of());
+        String empty = tool.listMyTickets(5);
+        assertTrue(empty.contains("没有查到"), empty);
+    }
+
+    @Test
+    @DisplayName("queryTicket：成功返回带处理进度，不编造")
+    void queryTicketProgress() {
+        when(gateway.queryTicket("1", "SY-20261213-0007")).thenReturn(
+                new TicketResult("SY-20261213-0007", "处理中", "已受理 → 检测中", LocalDateTime.of(2026, 12, 13, 9, 30)));
+        String text = tool.queryTicket("SY-20261213-0007");
+        assertTrue(text.contains("处理中"), text);
+        assertTrue(text.contains("处理进度"), text);
+        assertTrue(text.contains("已受理 → 检测中"), text);
     }
 
     @Test

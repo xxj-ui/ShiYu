@@ -7,6 +7,7 @@ import com.shanyangcode.infintechatagent.business.model.OrderDetail;
 import com.shanyangcode.infintechatagent.business.model.OrderSummary;
 import com.shanyangcode.infintechatagent.business.model.ProductInfo;
 import com.shanyangcode.infintechatagent.business.model.TicketResult;
+import com.shanyangcode.infintechatagent.business.model.TicketSummary;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
@@ -45,6 +46,8 @@ public class MockBusinessGateway implements BusinessGateway {
     private static final int MAX_PRODUCT_HITS = 5;
     private static final Set<String> PRIORITIES = Set.of("NORMAL", "URGENT");
     private static final DateTimeFormatter TICKET_DATE = DateTimeFormatter.ofPattern("yyyyMMdd");
+    /** 新工单的初始处理进度 */
+    private static final String INITIAL_PROGRESS = "已提交，等待客服受理";
 
     private final MockDataStore store;
     private final List<MockTicket> tickets;
@@ -126,9 +129,9 @@ public class MockBusinessGateway implements BusinessGateway {
 
         String effectivePriority = PRIORITIES.contains(priority) ? priority : "NORMAL";
         LocalDateTime now = LocalDateTime.now();
-        TicketResult result = new TicketResult(nextTicketNo(now), "待处理", now);
+        TicketResult result = new TicketResult(nextTicketNo(now), "待处理", INITIAL_PROGRESS, now);
         tickets.add(new MockTicket(userId, result.ticketNo(), linkedOrder, description, contact,
-                result.status(), effectivePriority, now));
+                result.status(), effectivePriority, INITIAL_PROGRESS, now));
         recentCreations.put(key, result);
         log.info("[业务Mock] 已建单：{} -> {}（priority={}）", key, result.ticketNo(), effectivePriority);
         return result;
@@ -140,8 +143,19 @@ public class MockBusinessGateway implements BusinessGateway {
         return tickets.stream()
                 .filter(t -> t.ticketNo().equals(ticketNo) && t.userId().equals(userId))
                 .findFirst()
-                .map(t -> new TicketResult(t.ticketNo(), t.status(), t.updatedAt()))
+                .map(t -> new TicketResult(t.ticketNo(), t.status(), t.progress(), t.updatedAt()))
                 .orElseThrow(() -> new BusinessException(BusinessFailure.NOT_FOUND, "工单"));
+    }
+
+    @Override
+    public List<TicketSummary> listTickets(String userId, int limit) {
+        int effectiveLimit = limit <= 0 ? DEFAULT_LIMIT : Math.min(limit, MAX_LIMIT);
+        return tickets.stream()
+                .filter(t -> t.userId().equals(userId))
+                .sorted(Comparator.comparing(MockTicket::updatedAt).reversed())
+                .limit(effectiveLimit)
+                .map(t -> new TicketSummary(t.ticketNo(), t.orderId(), t.status(), t.updatedAt()))
+                .toList();
     }
 
     /** 作用域过滤：不存在与不属于当前用户一律按"查不到"处理，不泄露存在性。 */

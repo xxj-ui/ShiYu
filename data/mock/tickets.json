@@ -7,6 +7,7 @@
     "contact": "138****1234",
     "status": "处理中",
     "priority": "URGENT",
-    "updatedAt": "2026-12-13T09:30:00"
+    "updatedAt": "2026-12-13T09:30:00",
+    "progress": "已受理 → 检测中（等待配件）"
   }
 ]
