@@ -151,7 +151,7 @@ org.springframework.web.client.HttpClientErrorException$Unauthorized: 401 Unauth
 
 ## 5. 检索层评测基线（2026-12-19）
 
-按 `openspec/changes/add-hybrid-rag` 的 D8 建了检索层评测集 `evals/datasets/retrieval-queries.jsonl`（40 条：17 篇语料 × 2 条标准/口语化问法 + 6 条未覆盖主题），用 `RetrievalEvalIT` 直调 `ContentRetriever` Bean（不经 LLM、不写业务表），基线产物在 `evals/runs/retrieval-20261219-140355/`（runs 不入库）。
+按 `openspec/changes/archive/2026-12-19-add-hybrid-rag` 的 D8 建了检索层评测集 `evals/datasets/retrieval-queries.jsonl`（40 条：17 篇语料 × 2 条标准/口语化问法 + 6 条未覆盖主题），用 `RetrievalEvalIT` 直调 `ContentRetriever` Bean（不经 LLM、不写业务表），基线产物在 `evals/runs/retrieval-20261219-140355/`（runs 不入库）。
 
 | 指标 | 基线值（当前链路：纯向量粗排 10 / minScore 0.70，rerank 401 降级为向量序） |
 | :--- | :--- |
