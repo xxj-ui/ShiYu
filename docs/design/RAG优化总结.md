@@ -146,3 +146,15 @@ org.springframework.web.client.HttpClientErrorException$Unauthorized: 401 Unauth
 ```
 
 也就是说 `DASHSCOPE_API_KEY` 当前无效（过期/欠费/未开通 rerank 权限），**精排实际没有生效**，对话质量等同于纯向量检索。三级降级保证了可用性，但 401 属于配置错误而非偶发，应当连续 N 次后熔断、只记一次日志，避免每轮刷异常栈。处理项见 `docs/下一步.md` P0-1。
+
+## 5. 检索层评测基线（2026-12-19）
+
+按 `openspec/changes/add-hybrid-rag` 的 D8 建了检索层评测集 `evals/datasets/retrieval-queries.jsonl`（40 条：17 篇语料 × 2 条标准/口语化问法 + 6 条未覆盖主题），用 `RetrievalEvalIT` 直调 `ContentRetriever` Bean（不经 LLM、不写业务表），基线产物在 `evals/runs/retrieval-20261219-140355/`（runs 不入库）。
+
+| 指标 | 基线值（当前链路：纯向量粗排 10 / minScore 0.70，rerank 401 降级为向量序） |
+| :--- | :--- |
+| Recall@3 | 34/34 = 100.00% |
+| 无答案拒答率 | **0/6 = 0.00%**（6 条未覆盖主题全部返回了片段） |
+| 平均检索耗时 | 342.7 ms（含 rerank 401 失败开销） |
+
+**结论**：可答题召回没问题，但**纯向量阈值 0.70 拦不住无关问题**（6 条未覆盖主题 0 条拒答），这是切混合检索前必须盯住的口径；后续 hybrid 对比以这两列为基线（Recall@3 不降、无答案拒答率必须显著改善）。
